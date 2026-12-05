@@ -1,0 +1,89 @@
+name: Deploy with AssumeBound
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Get GitHub OIDC token
+        id: oidc
+        run: |
+          OIDC_TOKEN=$(curl -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r '.value')
+          echo "token=$OIDC_TOKEN" >> $GITHUB_OUTPUT
+      
+      - name: Assume role via AssumeBound
+        id: assume
+        env:
+          ASSUMEBOUND_API_URL: ${{ secrets.ASSUMEBOUND_API_URL }}
+          TENANT_ID: ${{ secrets.TENANT_ID }}
+        run: |
+          RESPONSE=$(curl -X POST "${ASSUMEBOUND_API_URL}/assume-role" \
+            -H "Content-Type: application/json" \
+            -d @- <<EOF
+          {
+            "tenant_id": "${TENANT_ID}",
+            "identity_token": "${{ steps.oidc.outputs.token }}",
+            "identity_type": "github_actions",
+            "policy_request": {
+              "actions": [
+                {
+                  "service": "s3",
+                  "actions": ["PutObject", "GetObject"]
+                }
+              ],
+              "resources": [
+                {
+                  "resource_type": "bucket",
+                  "arns": ["arn:aws:s3:::my-deploy-bucket/*"]
+                }
+              ],
+              "ttl": 1800
+            }
+          }
+          EOF
+          )
+          
+          echo "Response: $RESPONSE"
+          
+          SESSION_ID=$(echo $RESPONSE | jq -r '.session_id')
+          if [ "$SESSION_ID" = "null" ]; then
+            echo "Failed to get session"
+            exit 1
+          fi
+          
+          echo "session_id=$SESSION_ID" >> $GITHUB_OUTPUT
+      
+      - name: Upload to S3 via brokered call
+        env:
+          ASSUMEBOUND_API_URL: ${{ secrets.ASSUMEBOUND_API_URL }}
+          SESSION_ID: ${{ steps.assume.outputs.session_id }}
+        run: |
+          curl -X POST "${ASSUMEBOUND_API_URL}/brokered-call" \
+            -H "Content-Type: application/json" \
+            -d @- <<EOF
+          {
+            "session_id": "${SESSION_ID}",
+            "service": "s3",
+            "action": "put_object",
+            "parameters": {
+              "Bucket": "my-deploy-bucket",
+              "Key": "deploy-${{ github.sha }}.txt",
+              "Body": "Deployed from GitHub Actions"
+            }
+          }
+          EOF
+      
+      - name: Deploy complete
+        run: echo "Deployment successful!"

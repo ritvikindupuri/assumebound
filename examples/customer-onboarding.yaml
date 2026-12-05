@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Customer onboarding template for AssumeBound
+
+Parameters:
+  AssumeBoundAccountId:
+    Type: String
+    Description: AWS Account ID where AssumeBound is deployed
+    AllowedPattern: ^\d{12}$
+  
+  ExternalId:
+    Type: String
+    Description: External ID for AssumeRole (obtain from AssumeBound)
+    MinLength: 32
+    NoEcho: true
+  
+  TenantName:
+    Type: String
+    Description: Your organization name
+    Default: MyOrganization
+  
+  AllowedServices:
+    Type: CommaDelimitedList
+    Description: Comma-separated list of AWS services to allow
+    Default: s3,dynamodb
+
+Resources:
+  AssumeBoundRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${TenantName}-AssumeBound-Role
+      Description: Role for AssumeBound credential broker
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AssumeBoundAccountId}:root
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Tags:
+        - Key: ManagedBy
+          Value: AssumeBound
+        - Key: Tenant
+          Value: !Ref TenantName
+      MaxSessionDuration: 43200
+
+  AssumeBoundPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub ${TenantName}-AssumeBound-Policy
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyAll
+            Effect: Deny
+            Action: '*'
+            Resource: '*'
+          - Sid: AllowBasicRead
+            Effect: Allow
+            Action:
+              - sts:GetCallerIdentity
+              - iam:GetUser
+              - iam:GetRole
+            Resource: '*'
+      Roles:
+        - !Ref AssumeBoundRole
+
+Outputs:
+  RoleArn:
+    Description: ARN of the AssumeRole role (provide to AssumeBound)
+    Value: !GetAtt AssumeBoundRole.Arn
+  
+  ExternalId:
+    Description: External ID used for AssumeRole
+    Value: !Ref ExternalId
+  
+  TenantConfiguration:
+    Description: Configuration to register with AssumeBound
+    Value: !Sub |
+      {
+        "tenant_id": "${TenantName}",
+        "name": "${TenantName}",
+        "role_arn": "${AssumeBoundRole.Arn}",
+        "external_id": "${ExternalId}",
+        "credential_mode": "brokered_call",
+        "allowed_identity_types": ["github_actions", "kubernetes"],
+        "max_session_duration": 3600,
+        "require_approval": false,
+        "free_tier_limit": 1000
+      }

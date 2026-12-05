@@ -1,0 +1,87 @@
+# Python
+__pycache__/
+.pythom_cache/
+*/pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+env/
+ENV/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# AWS SAM
+.aws-sam/
+samconfig.toml
+
+# Logs
+*.log
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.env
+.envrc
+secrets/
+credentials/
+*.key
+*.pem
+*.p12
+*.pfx
+*.cer
+*.crt
+*.der
+config.local.*
+*-secret.yaml
+--secret.yml
+aws-credentials
+gcloud-credentials.json
+
+# AWS
+.aws/
+aws-credentials
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node.js (website)
+website/node_modules/
+website/package-lock.json
+website/.next/
+website/out/
+website/.vercel/
+
+# Netlify
+.netlify/
