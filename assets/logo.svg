@@ -1,0 +1,23 @@
+<svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+  <!-- Shield shape -->
+  <path d="M60 10 L100 30 L100 70 C100 85 85 95 60 110 C35 95 20 85 20 70 L20 30 Z" 
+        fill="#2563eb" stroke="#1e40af" stroke-width="2"/>
+  
+  <!-- Key icon -->
+  <g transform="translate(60, 60)">
+    <!-- Key head (circle) -->
+    <circle cx="-15" cy="-10" r="8" fill="#fbbf24" stroke="#f59e0b" stroke-width="1.5"/>
+    <circle cx="-15" cy="-10" r="4" fill="none" stroke="#f59e0b" stroke-width="1.5"/>
+    
+    <!-- Key shaft -->
+    <rect x="-7" y="-12" width="25" height="4" fill="#fbbf24" stroke="#f59e0b" stroke-width="1.5"/>
+    
+    <!-- Key teeth -->
+    <rect x="12" y="-12" width="3" height="6" fill="#fbbf24" stroke="#f59e0b" stroke-width="1"/>
+    <rect x="16" y="-12" width="3" height="8" fill="#fbbf24" stroke="#f59e0b" stroke-width="1"/>
+  </g>
+  
+  <!-- Checkmark overlay -->
+  <path d="M45 55 L52 65 L70 45" fill="none" stroke="#10b981" stroke-width="4" 
+        stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+</svg>
