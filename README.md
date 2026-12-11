@@ -208,15 +208,15 @@ pytest
 
 ## Usage guide
 
-The website steps below need the site from [Setup](#setup) to be running. Those pages import `website/src/lib`, and that folder is not in this repository.
+The website steps use the site from [Setup](#setup). The CLI steps use `python3 cli/assumebound`.
 
 ### Quick start
 
 1. Click **Get started**, create the account, and you land on the dashboard.
 2. If **External ID** is on the page, click **Copy**, then click **🚀 Launch Stack in AWS**.
-3. Run `assume-role` with your API URL and identity token.
-4. If Slack shows **Credential Access Request**, run `approve`, then run `assume-role` again with `--approval-token`.
-5. Run `call` with the session id. The broker returns an error before AWS runs the call. The message is in [Troubleshooting](#troubleshooting).
+3. Run `assume-role` with your API URL and identity token. Copy the `session_id`. The keys are not in that output.
+4. If Slack shows **Credential Access Request**, run `approve` with a different person's token, then run `assume-role` again with `--approval-token`.
+5. Run `call` with the session id. You should see the AWS result. The keys stay on the broker.
 
 ### Create an account
 
@@ -292,12 +292,18 @@ python3 cli/assumebound --api-url "$API_URL" assume-role \
   --ttl 3600
 ```
 
-4. Read the terminal. You should see a line starting with `HTTP Error:` and then one JSON `error`:
-   - `Tenant not found: acme-co` when the broker has no tenant with that id.
-   - `Invalid token: ...` when the token is not a real GitHub Actions token.
-   - `AssumeRole failed: ...` when AWS rejects the role.
-   - `Internal server error` when AWS accepts the role. No session id is printed. See [Troubleshooting](#troubleshooting).
-5. If the tenant row has approval required, and the token is valid, the terminal prints this instead. Copy `approval_id` and continue in the next section:
+4. You should see a session id and no keys:
+
+```json
+{
+  "session_id": "<id>",
+  "expires_at": "<time>",
+  "credential_mode": "brokered_call"
+}
+```
+
+5. Copy `session_id`. The broker stored the keys for the later `call` command.
+6. If the tenant requires approval, you see this instead. Copy `approval_id` and continue in the next section:
 
 ```json
 {
@@ -309,44 +315,38 @@ python3 cli/assumebound --api-url "$API_URL" assume-role \
 
 ### Approve or deny a request
 
-**What this does:** Records a yes or no. Slack only displays the request, and the message has no Approve or Deny button.
+**What this does:** Records a yes or no from a different person. Slack only displays the request, and the message has no Approve or Deny button.
 
 1. Open the Slack channel that receives the webhook.
 2. Find the message whose header is **Credential Access Request**.
 3. Copy the **Approval ID** in that message.
-4. Put it in the shell:
+4. Put that id, and a token for a different person, in the shell:
 
 ```bash
 export APPROVAL_ID="the-approval-id"
+export APPROVER_TOKEN="the-approver-identity-token"
 ```
 
-5. Run:
+5. Run `approve`. `--identity-type` defaults to `laptop_agent`:
 
 ```bash
 python3 cli/assumebound --api-url "$API_URL" approve \
   --approval-id "$APPROVAL_ID" \
-  --approver alice@example.com
+  --token "$APPROVER_TOKEN" \
+  --identity-type laptop_agent
 ```
 
-6. You should see:
-
-```json
-{
-  "status": "approved",
-  "approval_id": "<id>",
-  "responded_by": "alice@example.com"
-}
-```
-
-7. To refuse the request, run:
+6. You should see `"status": "approved"` and `"responded_by"` set to that person's identity, such as `laptop_agent:octocat`.
+7. To refuse the request, run `deny` with the same flags:
 
 ```bash
 python3 cli/assumebound --api-url "$API_URL" deny \
   --approval-id "$APPROVAL_ID" \
-  --denier alice@example.com
+  --token "$APPROVER_TOKEN" \
+  --identity-type laptop_agent
 ```
 
-8. You should see `"status": "denied"` and `"responded_by"` set to the name you passed.
+8. You should see `"status": "denied"` and `"responded_by"` set to that same identity.
 9. Run `assume-role` again with the same actions and `--approval-token`:
 
 ```bash
@@ -360,7 +360,7 @@ python3 cli/assumebound --api-url "$API_URL" assume-role \
   --approval-token "$APPROVAL_ID"
 ```
 
-10. You should see `HTTP Error:` and `{"error": "Request hash mismatch"}`. See [Troubleshooting](#troubleshooting).
+10. You should see a new `session_id`, an `expires_at`, and `"credential_mode": "brokered_call"`.
 
 ### Use the CLI
 
@@ -382,8 +382,8 @@ python3 cli/assumebound --api-url "$API_URL" call \
   --parameters '{"Bucket":"my-bucket","Key":"object"}'
 ```
 
-3. If that session id is not saved, you should see `HTTP Error:` and `{"error": "Session not found"}`.
-4. If a brokered session was saved without keys, you should see `HTTP Error:` and `{"error": "Session has no credentials"}`. See [Troubleshooting](#troubleshooting).
+3. You should see `{"result": ...}` with the AWS response. `ResponseMetadata` is not included.
+4. If that session id is not saved, you should see `HTTP Error:` and `{"error": "Session not found"}`.
 5. Run `python3 cli/assumebound --help` to list the commands. They are `assume-role`, `call`, `approve`, `deny`, and `export`. Every command needs `--api-url`.
 
 ### Use the MCP server
@@ -405,9 +405,9 @@ ASSUMEBOUND_API_URL="$API_URL" python3 mcp/server.py
 3. You should see the process stay open and print nothing. A client talks to it on standard input.
 4. Call the tool `grant_access` with `tenant_id`, `identity_token`, `actions`, and `resources`.
 5. If the broker asks for approval, the tool text starts with `⏳ Approval required` and includes `Approval ID:`.
-6. A saved session starts with `✅ Access granted` and includes `Session ID:` and `Mode:`. The errors from `assume-role` come back as `❌ HTTP Error:`.
+6. A saved session starts with `✅ Access granted` and includes `Session ID:` and `Mode:`. `Mode:` is `brokered_call` for a new tenant. The tool does not print the keys.
 7. Call the tool `brokered_action` with `session_id`, `service`, `action`, and `parameters`.
-8. A failed call starts with `❌ HTTP Error:`. A completed call starts with `✅ Call successful`.
+8. A completed call starts with `✅ Call successful` and prints the AWS result. A failed call starts with `❌ HTTP Error:`.
 
 ### Export the audit log
 
@@ -441,13 +441,15 @@ python3 cli/assumebound --api-url "$API_URL" export \
 - The dashboard has no switch for approval. The broker asks only when the tenant row has `require_approval` set. [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - **🚀 Launch Stack in AWS** opens CloudFormation with `https://assumebound-templates.s3.amazonaws.com/customer-onboarding.yaml`. This repository does not publish that file. The template in the repo is [examples/customer-onboarding.yaml](examples/customer-onboarding.yaml).
 - The yellow API key is for the dashboard only. `cli/assumebound` and `mcp/server.py` do not send it, and `POST /v1/credentials` does not check it.
-- `assume-role` prints `{"error": "Internal server error"}` after AWS accepts the role. The session is built with identity type `unknown`, that value is rejected, and nothing is stored. The success body the handler builds is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
-- `call` prints `{"error": "Session has no credentials"}` when a brokered session has no keys. `assume-role` does not store keys for that mode. [docs/TECHNICAL.md](docs/TECHNICAL.md).
-- A second `assume-role` with `--approval-token` prints `{"error": "Request hash mismatch"}`. The hash stored on the request and the hash checked on the retry differ. [docs/TECHNICAL.md](docs/TECHNICAL.md).
+- A missing tenant prints `{"error": "Tenant not found: acme-co"}`. A bad GitHub Actions token prints `Invalid token: ...`. AWS rejecting the role prints `AssumeRole failed: ...`.
+- A fourth session that has not expired prints `{"error": "Tier limit exceeded: maximum concurrent agents reached"}`. The limit is `max_agents` on the tenant, and it defaults to 3.
+- `approve` and `deny` need a different person's token, and that identity must be on the tenant's approver list. Otherwise the CLI prints `Approver is not authorized for this tenant`. The dashboard has no field for that list. [docs/TECHNICAL.md](docs/TECHNICAL.md).
+- Repeating `assume-role` with a different policy and the same `--approval-token` prints `Request hash mismatch`.
+- `call` on a mint-mode session prints `Session not configured for brokered calls`.
 - There is no password-reset page and no **Forgot password** link. `POST /api/auth/request-reset` and `POST /api/auth/reset-password` exist. The request route always answers success.
 - Signing up again with the same email shows a red box: `Email already registered`. A wrong login shows a red box: `Invalid credentials`.
 - `/demo` has two buttons, **❌ Without AssumeBound** and **✅ With AssumeBound**. It does not call the API. The home page has no link to it.
-- [examples/github-actions.yaml](examples/github-actions.yaml) posts to `/assume-role`. The live path is `/v1/credentials`.
+- [examples/github-actions.yaml](examples/github-actions.yaml) posts to `/v1/credentials` and then `/v1/actions`. `/assume-role` and `/brokered-call` are aliases of those paths.
 
 ## Results and technical docs
 
