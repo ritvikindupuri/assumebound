@@ -160,7 +160,7 @@ class PolicyCompiler:
             'Resource': '*',
             'Condition': {
                 'StringNotEquals': {
-                    'aws:PrincipalTag/AssumeB ound': 'true'
+                    'aws:PrincipalTag/AssumeBound': 'true'
                 }
             }
         }

@@ -29,7 +29,7 @@ jobs:
           ASSUMEBOUND_API_URL: ${{ secrets.ASSUMEBOUND_API_URL }}
           TENANT_ID: ${{ secrets.TENANT_ID }}
         run: |
-          RESPONSE=$(curl -X POST "${ASSUMEBOUND_API_URL}/assume-role" \
+          RESPONSE=$(curl -X POST "${ASSUMEBOUND_API_URL}/v1/credentials" \
             -H "Content-Type: application/json" \
             -d @- <<EOF
           {
@@ -70,7 +70,7 @@ jobs:
           ASSUMEBOUND_API_URL: ${{ secrets.ASSUMEBOUND_API_URL }}
           SESSION_ID: ${{ steps.assume.outputs.session_id }}
         run: |
-          curl -X POST "${ASSUMEBOUND_API_URL}/brokered-call" \
+          curl -X POST "${ASSUMEBOUND_API_URL}/v1/actions" \
             -H "Content-Type: application/json" \
             -d @- <<EOF
           {

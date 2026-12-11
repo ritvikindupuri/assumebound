@@ -39,7 +39,7 @@ Compiled policy size must be at most 2048 bytes (`Config.MAX_POLICY_SIZE`). A wi
 
 Handler order:
 
-1. Load the tenant. Missing tenant raises `TenantNotFoundError`, returned as HTTP 400.
+1. Load the tenant. Missing tenant raises `TenantNotFoundError`, returned as HTTP 404.
 2. Verify the identity token.
 3. If `require_approval` is true and no `approval_token` was sent, store a pending approval (5 minutes, `Config.MAX_APPROVAL_AGE`) and, when `slack_webhook_url` is set, POST a Slack message. Response:
 
@@ -47,9 +47,9 @@ Handler order:
 {"status": "approval_required", "approval_id": "<token>", "expires_at": "<iso8601>"}
 ```
 
-4. If `approval_token` is set, `check_approval` requires status `approved`, an unexpired row, and `verify_hash(policy_summary, request_hash)`.
-5. `CredentialBroker.assume_role` calls STS `AssumeRole` with `ExternalId`, the compiled session policy, tags `AssumeBound`, `TenantId`, `SessionId`, and `SourceIdentity` truncated to 64 characters. Duration is `min(ttl, tenant.max_session_duration)`.
-6. Credentials are copied onto the session only when `tenant.credential_mode` is `mint_credentials`. They are omitted for `brokered_call`.
+4. If `approval_token` is set, `check_approval` requires status `approved`, an unexpired row, and a `request_hash` equal to the compiled policy hash. A match marks the approval `used`.
+5. `CredentialBroker.assume_role` calls STS `AssumeRole` with `ExternalId`, the compiled session policy, tags `AssumeBound`, `TenantId`, `SessionId`, and a `SourceIdentity` sanitized to the STS charset and truncated to 64 characters. Duration is clamped to 900–43200 seconds and to `tenant.max_session_duration`.
+6. STS credentials are stored on the session for both modes. The HTTP response includes them only when `tenant.credential_mode` is `mint_credentials`.
 
 Success body:
 
@@ -65,7 +65,7 @@ Mint mode adds `credentials` with `AccessKeyId`, `SecretAccessKey`, `SessionToke
 
 Brokered call. Body: `session_id`, `service`, `action`, `parameters` (object).
 
-`make_brokered_call` rejects the call unless `credential_mode` is `brokered_call`, the session has a `credentials` dict, and `expires_at` is in the future. `assume_role` only fills `credentials` for `mint_credentials`, and the credentials route does not return keys in brokered mode. A session created by the current `POST /v1/credentials` path therefore has nothing for `/v1/actions` to use.
+`make_brokered_call` rejects the call unless `credential_mode` is `brokered_call`, the session has a `credentials` dict, `expires_at` is in the future, and the action is in the stored session policy. A session created by `POST /v1/credentials` in brokered mode stores the STS keys and does not return them.
 
 When credentials are present, the handler builds a boto3 client for `service` and calls the snake_case form of `action` (`GetObject` becomes `get_object`). Parameter strings containing `${` or `#{` are rejected. `ResponseMetadata` is stripped from the AWS response. The HTTP body is `{"result": <response>}`.
 
@@ -73,7 +73,7 @@ Unknown session: HTTP 404 `{"error": "Session not found"}`.
 
 ### `POST /v1/approvals/<approval_id>/approve`
 
-Body field `approver` (default `"unknown"`). Sets status to `approved` and `responded_by`. These routes do not check an approver credential. Response:
+Body fields `identity_token` and `identity_type`. The token is verified, and the resulting identity must be on `tenant.approvers` and must not equal `requested_by`. Response:
 
 ```json
 {"status": "approved", "approval_id": "<id>", "responded_by": "<approver>"}
@@ -81,7 +81,7 @@ Body field `approver` (default `"unknown"`). Sets status to `approved` and `resp
 
 ### `POST /v1/approvals/<approval_id>/deny`
 
-Body field `denier` (default `"unknown"`). Same shape with `"status": "denied"`.
+Same identity check as approve. Body status is `"denied"`.
 
 ### `GET /v1/audit/export`
 
@@ -171,15 +171,15 @@ The controls below are the ones the code attempts. Gaps that are visible in the 
 
 | Threat | What the code does |
 | --- | --- |
-| Long-lived keys in the agent | Mint mode returns STS credentials scoped by the session policy and `ExternalId`. Brokered mode's HTTP response omits keys. See the `/v1/actions` caveat above: the proxy path requires credentials the broker does not store for that mode |
+| Long-lived keys in the agent | Mint mode returns STS credentials scoped by the session policy and `ExternalId`. Brokered mode stores those keys on the session and omits them from the HTTP response. `/v1/actions` uses the stored keys |
 | Caller-supplied IAM JSON | The compiler accepts structured actions, resources, and TTL only |
 | ARN injection | `${` and `#{` rejected in ARNs and in brokered parameter strings |
 | Broad wildcards | Resource segment `*` and more than one `*` rejected |
 | Confused deputy across tenants | `ExternalId` on `AssumeRole`, unique per tenant when the customer template is used |
 | Forged GitHub or Kubernetes identity | JWT verification in `src/auth/oidc.py` |
-| Approval reused for a different policy | `request_hash` checked against the policy summary |
+| Approval reused for a different policy | `request_hash` is the compiled policy hash. A different policy does not match, and a successful use marks the approval `used` |
 | Quiet audit edits | Hash chain plus KMS-signed checkpoint objects |
-| Approval endpoint abuse | `/v1/approvals/...` does not authenticate the caller. `approval_id` is an unguessable token if it stays secret |
+| Approval endpoint abuse | Approve and deny verify `identity_token`. The actor must be on `tenant.approvers` and must not be the requester |
 | Public Function URL | `AuthType: NONE`. Anyone who can reach the URL can call the routes |
 
 ## Website routes
@@ -199,7 +199,7 @@ API routes under `website/src/pages/api/`:
 | `/api/dashboard/tenant` | GET, PUT | GET returns the tenant. PUT accepts `aws_account_id`, `role_arn`, `identity_issuers` and, if none exists, creates a tenant |
 | `/api/dashboard/api-keys` | GET, POST, DELETE | POST body `{name}` returns `api_key` once. DELETE body `{api_key_id}` revokes |
 
-Those handlers import `website/src/lib/*` (`db`, `auth`, `middleware`, `sessions`, `rateLimit`, `apiKeys`, `validateSecrets`). That directory is not in the git tree: the root `.gitignore` rule `lib/` ignores `website/src/lib/`.
+Those handlers import `website/src/lib/*` (`db`, `auth`, `middleware`, `sessions`, `rateLimit`, `apiKeys`, `tokens`, `email`, `validateSecrets`, `useAuth`). `.gitignore` ignores `/lib/` and `/lib64/` at the repository root, so `website/src/lib` is in the tree.
 
 ## CLI and MCP
 
@@ -226,4 +226,4 @@ Expires: ...
 Mode: ...
 ```
 
-`examples/github-actions.yaml` posts to `${ASSUMEBOUND_API_URL}/assume-role`. The Lambda handler does not register `/assume-role`. The implemented path is `/v1/credentials`.
+`examples/github-actions.yaml` posts to `${ASSUMEBOUND_API_URL}/v1/credentials` and `/v1/actions`. `/assume-role` and `/brokered-call` are registered aliases of those routes.

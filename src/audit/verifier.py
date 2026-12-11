@@ -1,8 +1,8 @@
 """Offline audit log verifier."""
 import json
-from typing import Dict, Any, List
-from datetime import datetime
+from typing import Any, Dict
 from utils.crypto import compute_chain_hash
+from utils.time import coerce_millis, hash_timestamp
 
 
 class AuditLogVerifier:
@@ -54,22 +54,32 @@ class AuditLogVerifier:
     
     def _verify_entry_hash(self, entry: Dict[str, Any]) -> bool:
         """Verify individual entry hash."""
-        entry_data = {
+        try:
+            entry_data = self._entry_data(entry)
+            expected_hash = compute_chain_hash(entry['previous_hash'], entry_data)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return False
+        return entry['entry_hash'] == expected_hash
+
+    def _entry_data(self, entry: Dict[str, Any]) -> Dict[str, Any]:
+        metadata = entry.get('metadata', '{}')
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata) if metadata else {}
+        elif metadata is None:
+            metadata = {}
+        return {
             'log_id': entry['log_id'],
             'tenant_id': entry['tenant_id'],
             'session_id': entry.get('session_id'),
-            'timestamp': datetime.fromtimestamp(entry['timestamp'] / 1000),
+            'timestamp': hash_timestamp(coerce_millis(entry['timestamp'])),
             'event_type': entry['event_type'],
             'identity_type': entry['identity_type'],
             'source_identity': entry['source_identity'],
             'action': entry['action'],
             'resource': entry.get('resource'),
             'result': entry['result'],
-            'metadata': json.loads(entry.get('metadata', '{}')),
+            'metadata': metadata,
         }
-        
-        expected_hash = compute_chain_hash(entry['previous_hash'], entry_data)
-        return entry['entry_hash'] == expected_hash
     
     def verify_checkpoint(self, checkpoint: Dict[str, Any], 
                          public_key: bytes) -> bool:
