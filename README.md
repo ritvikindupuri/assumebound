@@ -10,7 +10,7 @@ AssumeBound is the broker an agent calls when it needs AWS. The agent proves who
 
 It is for teams running agents, CI jobs, or MCP clients against a real AWS account who do not want those workloads to hold IAM user keys. Long-lived keys leak through prompts, logs, and process memory, and CloudTrail then shows the key rather than which agent made the call. AssumeBound keeps the trust relationship in the customer's account and records each session in a hash-chained audit log.
 
-Two delivery modes exist on the tenant. `mint_credentials` returns the STS keys to the caller. `brokered_call` (the default) omits them from the `POST /v1/credentials` response. The proxy route `POST /v1/actions` only runs when the stored session already has credentials; `assume_role` attaches credentials only for `mint_credentials`. See [docs/TECHNICAL.md](docs/TECHNICAL.md).
+Two delivery modes exist on the tenant. `mint_credentials` returns the STS keys to the caller. `brokered_call` (the default) stores those keys on the session and omits them from the `POST /v1/credentials` response. `POST /v1/actions` uses the stored keys. See [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
 ## Key features
 
@@ -80,7 +80,7 @@ The full details are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - Python 3.12 and pip
 - Node.js 18+ and npm, if you run the website
 
-`template.yaml` has no CloudFormation parameters. Table names are fixed in the template.
+`template.yaml` has one parameter, `LaptopSigningKey` (`NoEcho`, at least 16 characters). It signs laptop-agent JWTs. Table names are fixed in the template. `sam deploy --guided` asks for that parameter along with the stack name, region, and IAM role.
 
 ### Clone
 
@@ -97,7 +97,7 @@ sam build
 sam deploy --guided
 ```
 
-`sam deploy --guided` asks for the stack name, region, and whether to create the IAM role and the Function URL. The template outputs are `ApiUrl`, `AuditBucketName`, and `KmsKeyId`:
+`sam deploy --guided` asks for the stack name, region, `LaptopSigningKey`, and whether to create the IAM role and the Function URL. The template outputs are `ApiUrl`, `AuditBucketName`, `KmsKeyId`, and `AuditEncryptionKeyId`:
 
 ```bash
 aws cloudformation describe-stacks \
@@ -113,11 +113,13 @@ Lambda environment variables set by the template:
 | `SESSIONS_TABLE` | `assumebound-sessions` |
 | `AUDIT_LOG_TABLE` | `assumebound-audit-log` |
 | `AUDIT_BUCKET` | `assumebound-audit-${AWS::AccountId}` |
-| `KMS_KEY_ID` | the audit key |
+| `APPROVALS_TABLE` | `assumebound-approvals` |
+| `LAPTOP_EXCHANGES_TABLE` | `assumebound-laptop-exchanges` |
+| `KMS_KEY_ID` | RSA_2048 `SIGN_VERIFY` key used for checkpoint `Sign` |
+| `S3_KMS_KEY_ID` | symmetric key used for S3 SSE-KMS |
+| `LAPTOP_SIGNING_KEY` | the `LaptopSigningKey` parameter |
 | `POWERTOOLS_SERVICE_NAME` | `assumebound` |
 | `LOG_LEVEL` | `INFO` |
-
-`APPROVALS_TABLE` is optional; the code defaults it to `assumebound-approvals`.
 
 Health check (the timestamp is generated at request time):
 
@@ -155,7 +157,7 @@ npm install
 npm run dev
 ```
 
-Pages import `website/src/lib/*`. That directory is absent from git because `.gitignore` contains `lib/`, which matches `website/src/lib/`. `npm run build` cannot succeed from this tree until those modules are restored. `website/src/instrumentation.ts` imports `./lib/validateSecrets` on the Node.js runtime.
+Pages import `website/src/lib/*` (auth, DynamoDB, cookie sessions, CSRF, rate limits, tokens, email). `.gitignore` ignores only `/lib/` and `/lib64/` at the repository root, so `website/src/lib` is committed. `npm run build` succeeds. `website/src/instrumentation.ts` imports `./lib/validateSecrets` on the Node.js runtime; that function returns during `next build`.
 
 Environment variables referenced by committed website files:
 
@@ -202,7 +204,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-`pytest.ini` adds `-v`, coverage of `src`, and `term-missing` plus HTML reports. The run recorded for this tree is in [docs/RESULTS.md](docs/RESULTS.md): **26 passed**, coverage **40%**.
+`pytest.ini` adds `-v`, coverage of `src`, and `term-missing` plus HTML reports. The run recorded for this tree is in [docs/RESULTS.md](docs/RESULTS.md): **35 passed**, coverage **80%**.
 
 ## Usage guide
 
@@ -449,7 +451,7 @@ python3 cli/assumebound --api-url "$API_URL" export \
 
 ## Results and technical docs
 
-[docs/RESULTS.md](docs/RESULTS.md) is the pytest run: **26 passed** in 2.77s, **40%** coverage of `src`, plus the secret-scan conclusion already written in [SECRET_SCAN_REPORT.md](SECRET_SCAN_REPORT.md).
+[docs/RESULTS.md](docs/RESULTS.md) is the pytest run: **35 passed**, **80%** coverage of `src` (1471 statements, 292 missed), plus the secret-scan conclusion already written in [SECRET_SCAN_REPORT.md](SECRET_SCAN_REPORT.md).
 
 [docs/TECHNICAL.md](docs/TECHNICAL.md) is the `/v1` reference, DynamoDB tables, identity and AssumeRole behavior, the audit hash, and the threat model. [docs/assumebound_Technical_Documentation.pdf](docs/assumebound_Technical_Documentation.pdf) is the longer technical document (API, tenant model, policy compiler, approvals, audit log, deployment, and the known defects at the documented revision).
 

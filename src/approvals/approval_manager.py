@@ -4,27 +4,34 @@ import requests
 from typing import Dict, Any, Optional
 from datetime import datetime, timedelta
 from models import ApprovalRequest, ApprovalStatus, Tenant
-from utils.crypto import generate_secure_token, compute_hash, verify_hash
+from utils.crypto import generate_secure_token, compute_hash
 from utils.config import config
-from utils.exceptions import ApprovalRequiredError, ApprovalInvalidError
+from utils.exceptions import ApprovalInvalidError, AuthorizationError
 
 
 class ApprovalManager:
     """Manage approval requests with Slack notifications."""
     
-    def __init__(self):
-        self.dynamodb = boto3.resource('dynamodb')
-        self.table = self.dynamodb.Table(config.APPROVALS_TABLE)
+    def _table(self):
+        return boto3.resource('dynamodb').Table(config.APPROVALS_TABLE)
     
     def request_approval(
         self,
         tenant: Tenant,
         session_id: str,
         policy_summary: Dict[str, Any],
+        requested_by: Optional[str] = None,
     ) -> ApprovalRequest:
-        """Request approval for a credential request."""
+        """Request approval for a credential request.
+
+        The stored hash is the compiled policy hash when the caller supplies
+        one. check_approval compares that same value, so a swapped policy
+        cannot reuse the approval.
+        """
         approval_id = generate_secure_token(32)
-        request_hash = compute_hash(policy_summary)
+        request_hash = policy_summary.get('policy_hash')
+        if not isinstance(request_hash, str) or not request_hash:
+            request_hash = compute_hash(policy_summary)
         
         now = datetime.utcnow()
         expires_at = now + timedelta(seconds=config.MAX_APPROVAL_AGE)
@@ -40,6 +47,7 @@ class ApprovalManager:
             expires_at=expires_at,
             responded_at=None,
             responded_by=None,
+            requested_by=requested_by,
             ttl=int(expires_at.timestamp()),
         )
         
@@ -68,15 +76,30 @@ class ApprovalManager:
             raise ApprovalInvalidError("Request hash mismatch")
         
         self._update_approval_status(approval_id, ApprovalStatus.USED)
-        
+        approval.status = ApprovalStatus.USED
         return approval
     
-    def approve_request(self, approval_id: str, approver: str) -> ApprovalRequest:
-        """Approve a pending request."""
+    def get_approval(self, approval_id: str) -> Optional[ApprovalRequest]:
+        """Load an approval request."""
+        return self._get_approval(approval_id)
+
+    def approve_request(
+        self,
+        approval_id: str,
+        approver: str,
+        authorized_approvers: Optional[list] = None,
+    ) -> ApprovalRequest:
+        """Approve a pending request.
+
+        The approver must be on the tenant allowlist and must not be the
+        identity that requested the credentials.
+        """
         approval = self._get_approval(approval_id)
         
         if not approval:
             raise ApprovalInvalidError("Approval not found")
+
+        self._assert_authorized(approval, approver, authorized_approvers)
         
         if approval.status != ApprovalStatus.PENDING:
             raise ApprovalInvalidError(f"Approval already processed: {approval.status}")
@@ -93,12 +116,19 @@ class ApprovalManager:
         
         return approval
     
-    def deny_request(self, approval_id: str, denier: str) -> ApprovalRequest:
+    def deny_request(
+        self,
+        approval_id: str,
+        denier: str,
+        authorized_approvers: Optional[list] = None,
+    ) -> ApprovalRequest:
         """Deny a pending request."""
         approval = self._get_approval(approval_id)
         
         if not approval:
             raise ApprovalInvalidError("Approval not found")
+
+        self._assert_authorized(approval, denier, authorized_approvers)
         
         if approval.status != ApprovalStatus.PENDING:
             raise ApprovalInvalidError(f"Approval already processed: {approval.status}")
@@ -110,6 +140,21 @@ class ApprovalManager:
         self._update_approval(approval)
         
         return approval
+
+    def _assert_authorized(
+        self,
+        approval: ApprovalRequest,
+        actor: str,
+        authorized_approvers: Optional[list],
+    ) -> None:
+        """Require a different, explicitly authorized approver."""
+        if not actor or actor == 'unknown':
+            raise AuthorizationError("Authenticated approver identity required")
+        if approval.requested_by and actor == approval.requested_by:
+            raise AuthorizationError("Requester cannot approve or deny their own request")
+        allowed = list(authorized_approvers or [])
+        if actor not in allowed:
+            raise AuthorizationError("Approver is not authorized for this tenant")
     
     def _store_approval(self, approval: ApprovalRequest) -> None:
         """Store approval request in DynamoDB."""
@@ -125,13 +170,15 @@ class ApprovalManager:
             'expires_at': approval.expires_at.isoformat(),
             'ttl': approval.ttl,
         }
+        if approval.requested_by:
+            item['requested_by'] = approval.requested_by
         
-        self.table.put_item(Item=item)
+        self._table().put_item(Item=item)
     
     def _get_approval(self, approval_id: str) -> Optional[ApprovalRequest]:
         """Get approval request from DynamoDB."""
         try:
-            response = self.table.get_item(Key={'approval_id': approval_id})
+            response = self._table().get_item(Key={'approval_id': approval_id})
             
             if 'Item' not in response:
                 return None
@@ -150,7 +197,8 @@ class ApprovalManager:
                 expires_at=datetime.fromisoformat(item['expires_at']),
                 responded_at=datetime.fromisoformat(item['responded_at']) if item.get('responded_at') else None,
                 responded_by=item.get('responded_by'),
-                ttl=item['ttl'],
+                requested_by=item.get('requested_by'),
+                ttl=int(item['ttl']),
             )
         except Exception:
             return None
@@ -169,7 +217,7 @@ class ApprovalManager:
             update_expr += ', responded_by = :responded_by'
             expr_values[':responded_by'] = approval.responded_by
         
-        self.table.update_item(
+        self._table().update_item(
             Key={'approval_id': approval.approval_id},
             UpdateExpression=update_expr,
             ExpressionAttributeNames=expr_names,
@@ -178,7 +226,7 @@ class ApprovalManager:
     
     def _update_approval_status(self, approval_id: str, status: ApprovalStatus) -> None:
         """Update approval status."""
-        self.table.update_item(
+        self._table().update_item(
             Key={'approval_id': approval_id},
             UpdateExpression='SET #status = :status',
             ExpressionAttributeNames={'#status': 'status'},

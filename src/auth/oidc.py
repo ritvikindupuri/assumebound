@@ -81,10 +81,18 @@ class OIDCVerifier:
         except Exception as e:
             raise AuthenticationError(f"Token verification failed: {str(e)}")
     
-    def verify_kubernetes(self, token: str, issuer_url: str) -> Dict[str, Any]:
+    def verify_kubernetes(
+        self,
+        token: str,
+        issuer_url: str,
+        registered_issuers: Optional[list] = None,
+    ) -> Dict[str, Any]:
         """Verify Kubernetes service account token."""
-        if not self._is_safe_issuer(issuer_url):
-            raise OIDCError(f"Issuer not registered: {issuer_url}")
+        registered = set(registered_issuers or [])
+        if not self._is_safe_url(issuer_url, registered):
+            raise AuthenticationError(f"Unsafe issuer URL: {issuer_url}")
+        if issuer_url not in self.ALLOWED_ISSUERS and issuer_url not in registered:
+            raise AuthenticationError(f"Issuer not registered: {issuer_url}")
         
         try:
             unverified_header = jwt.get_unverified_header(token)
@@ -93,7 +101,7 @@ class OIDCVerifier:
             if unverified_claims.get('iss') != issuer_url:
                 raise OIDCError("Issuer mismatch")
             
-            jwks = self._get_jwks(issuer_url)
+            jwks = self._get_jwks(issuer_url, registered)
             
             kid = unverified_header.get('kid')
             signing_key = None
@@ -134,15 +142,16 @@ class OIDCVerifier:
         except Exception as e:
             raise AuthenticationError(f"Token verification failed: {str(e)}")
     
-    def _get_jwks(self, issuer: str) -> Dict[str, Any]:
+    def _get_jwks(self, issuer: str, registered_issuers: Optional[set] = None) -> Dict[str, Any]:
         """Fetch JWKS with caching and SSRF protection."""
+        registered = set(registered_issuers or [])
         now = datetime.utcnow()
         
         if issuer in self._jwks_cache:
             if issuer in self._cache_expiry and self._cache_expiry[issuer] > now:
                 return self._jwks_cache[issuer]
         
-        if not self._is_safe_issuer(issuer):
+        if not self._is_safe_issuer(issuer, registered):
             raise OIDCError(f"Unsafe issuer URL: {issuer}")
         
         well_known_url = f"{issuer}/.well-known/openid-configuration"
@@ -160,7 +169,7 @@ class OIDCVerifier:
             if not jwks_uri:
                 raise OIDCError("No jwks_uri in OIDC config")
             
-            if not self._is_safe_url(jwks_uri):
+            if not self._is_safe_url(jwks_uri, registered):
                 raise OIDCError(f"Unsafe JWKS URI: {jwks_uri}")
             
             jwks_resp = requests.get(
@@ -179,18 +188,16 @@ class OIDCVerifier:
         except requests.RequestException as e:
             raise OIDCError(f"Failed to fetch JWKS: {str(e)}")
     
-    def _is_safe_issuer(self, issuer: str) -> bool:
-        """Check if issuer is in allowed list or registered."""
+    def _is_safe_issuer(self, issuer: str, registered_issuers: Optional[set] = None) -> bool:
+        """Allow the built-in GitHub issuer and tenant-registered issuers."""
+        registered = set(registered_issuers or [])
+        if not self._is_safe_url(issuer, registered):
+            return False
         if issuer in self.ALLOWED_ISSUERS:
             return True
-        
-        return self._is_registered_issuer(issuer)
+        return issuer in registered
     
-    def _is_registered_issuer(self, issuer: str) -> bool:
-        """Check if issuer is registered in tenant config."""
-        return False
-    
-    def _is_safe_url(self, url: str) -> bool:
+    def _is_safe_url(self, url: str, registered_issuers: Optional[set] = None) -> bool:
         """Validate URL to prevent SSRF."""
         try:
             parsed = urlparse(url)
@@ -219,8 +226,13 @@ class OIDCVerifier:
                 if 16 <= second_octet <= 31:
                     return False
             
-            if parsed.netloc in self.ALLOWED_DOMAINS:
+            if parsed.netloc in self.ALLOWED_DOMAINS or hostname in self.ALLOWED_DOMAINS:
                 return True
+
+            for issuer in registered_issuers or []:
+                issuer_host = urlparse(issuer).hostname
+                if issuer_host and hostname == issuer_host:
+                    return True
             
             return False
         

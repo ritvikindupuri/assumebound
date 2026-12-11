@@ -4,8 +4,9 @@ from typing import Dict, Any, Optional
 from datetime import datetime
 import json
 from models import AuditLogEntry, AuditCheckpoint, IdentityType
-from utils.crypto import compute_hash, compute_chain_hash, generate_secure_token
+from utils.crypto import compute_chain_hash, generate_secure_token
 from utils.config import config
+from utils.time import coerce_millis, hash_timestamp, timestamp_millis
 
 
 class AuditLogger:
@@ -14,11 +15,19 @@ class AuditLogger:
     GENESIS_HASH = "0" * 64
     
     def __init__(self):
-        self.dynamodb = boto3.resource('dynamodb')
-        self.kms_client = boto3.client('kms')
-        self.s3_client = boto3.client('s3')
-        self.table = self.dynamodb.Table(config.AUDIT_LOG_TABLE)
         self._last_hash_cache: Dict[str, str] = {}
+
+    def _table(self):
+        return boto3.resource('dynamodb').Table(config.AUDIT_LOG_TABLE)
+
+    def _kms(self):
+        return boto3.client('kms')
+
+    def _s3(self):
+        return boto3.client('s3')
+
+    def _encryption_key(self) -> str:
+        return config.S3_KMS_KEY_ID or config.KMS_KEY_ID
     
     def log_event(
         self,
@@ -35,10 +44,7 @@ class AuditLogger:
         """Log an event with hash chain."""
         log_id = generate_secure_token(16)
         timestamp = datetime.utcnow()
-        
-        # Truncate to millisecond precision for consistent hashing
-        timestamp_ms = int(timestamp.timestamp() * 1000)
-        timestamp_for_hash = datetime.fromtimestamp(timestamp_ms / 1000)
+        timestamp_ms = timestamp_millis(timestamp)
         
         previous_hash = self._get_last_hash(tenant_id)
         
@@ -46,7 +52,7 @@ class AuditLogger:
             'log_id': log_id,
             'tenant_id': tenant_id,
             'session_id': session_id,
-            'timestamp': timestamp_for_hash.isoformat(),
+            'timestamp': hash_timestamp(timestamp_ms),
             'event_type': event_type,
             'identity_type': identity_type.value,
             'source_identity': source_identity,
@@ -85,7 +91,7 @@ class AuditLogger:
             return self._last_hash_cache[tenant_id]
         
         try:
-            response = self.table.query(
+            response = self._table().query(
                 IndexName='tenant-timestamp-index',
                 KeyConditionExpression='tenant_id = :tid',
                 ExpressionAttributeValues={':tid': tenant_id},
@@ -124,7 +130,7 @@ class AuditLogger:
         if entry.resource:
             item['resource'] = entry.resource
         
-        self.table.put_item(Item=item)
+        self._table().put_item(Item=item)
     
     def verify_chain(self, tenant_id: str, start_log_id: Optional[str] = None) -> bool:
         """Verify the hash chain integrity."""
@@ -148,14 +154,14 @@ class AuditLogger:
                 'log_id': entry['log_id'],
                 'tenant_id': entry['tenant_id'],
                 'session_id': entry.get('session_id'),
-                'timestamp': datetime.fromtimestamp(int(entry['timestamp']) / 1000).isoformat(),
+                'timestamp': hash_timestamp(coerce_millis(entry['timestamp'])),
                 'event_type': entry['event_type'],
                 'identity_type': entry['identity_type'],
                 'source_identity': entry['source_identity'],
                 'action': entry['action'],
                 'resource': entry.get('resource'),
                 'result': entry['result'],
-                'metadata': json.loads(entry.get('metadata', '{}')),
+                'metadata': self._metadata(entry),
             }
             
             expected_hash = compute_chain_hash(entry['previous_hash'], entry_data)
@@ -180,7 +186,7 @@ class AuditLogger:
             if last_key:
                 kwargs['ExclusiveStartKey'] = last_key
             
-            response = self.table.query(**kwargs)
+            response = self._table().query(**kwargs)
             entries.extend(response['Items'])
             
             last_key = response.get('LastEvaluatedKey')
@@ -188,6 +194,14 @@ class AuditLogger:
                 break
         
         return entries
+
+    def _metadata(self, entry: Dict[str, Any]) -> Dict[str, Any]:
+        metadata = entry.get('metadata', '{}')
+        if isinstance(metadata, str):
+            return json.loads(metadata) if metadata else {}
+        if isinstance(metadata, dict):
+            return metadata
+        return {}
     
     def create_checkpoint(self, tenant_id: str, entry_count: int = 100) -> AuditCheckpoint:
         """Create a KMS-signed checkpoint."""
@@ -214,27 +228,33 @@ class AuditLogger:
         message = json.dumps(checkpoint_data, sort_keys=True).encode('utf-8')
         
         try:
-            sign_response = self.kms_client.sign(
+            sign_response = self._kms().sign(
                 KeyId=config.KMS_KEY_ID,
                 Message=message,
                 MessageType='RAW',
                 SigningAlgorithm='RSASSA_PKCS1_V1_5_SHA_256',
             )
-            
             signature = sign_response['Signature']
+            if isinstance(signature, str):
+                signature_hex = signature
+            else:
+                signature_hex = bytes(signature).hex()
         except Exception as e:
             raise RuntimeError(f"KMS signing failed: {str(e)}")
+
+        start_ms = coerce_millis(start_entry['timestamp'])
+        end_ms = coerce_millis(end_entry['timestamp'])
         
         checkpoint = AuditCheckpoint(
             checkpoint_id=checkpoint_id,
             tenant_id=tenant_id,
             start_log_id=start_entry['log_id'],
             end_log_id=end_entry['log_id'],
-            start_timestamp=datetime.fromtimestamp(start_entry['timestamp'] / 1000),
-            end_timestamp=datetime.fromtimestamp(end_entry['timestamp'] / 1000),
+            start_timestamp=datetime.utcfromtimestamp(start_ms / 1000),
+            end_timestamp=datetime.utcfromtimestamp(end_ms / 1000),
             entry_count=len(recent_entries),
             final_hash=end_entry['entry_hash'],
-            kms_signature=signature.hex(),
+            kms_signature=signature_hex,
             created_at=datetime.utcnow(),
         )
         
@@ -247,12 +267,12 @@ class AuditLogger:
         key = f"checkpoints/{checkpoint.tenant_id}/{checkpoint.checkpoint_id}.json"
         data = checkpoint.model_dump_json(indent=2)
         
-        self.s3_client.put_object(
+        self._s3().put_object(
             Bucket=config.AUDIT_BUCKET,
             Key=key,
             Body=data.encode('utf-8'),
             ServerSideEncryption='aws:kms',
-            SSEKMSKeyId=config.KMS_KEY_ID,
+            SSEKMSKeyId=self._encryption_key(),
         )
     
     def export_audit_log(self, tenant_id: str, start_date: datetime, 
@@ -272,12 +292,12 @@ class AuditLogger:
             'entries': entries,
         }
         
-        self.s3_client.put_object(
+        self._s3().put_object(
             Bucket=config.AUDIT_BUCKET,
             Key=key,
             Body=json.dumps(export_data, indent=2, default=str).encode('utf-8'),
             ServerSideEncryption='aws:kms',
-            SSEKMSKeyId=config.KMS_KEY_ID,
+            SSEKMSKeyId=self._encryption_key(),
         )
         
         return f"s3://{config.AUDIT_BUCKET}/{key}"
@@ -307,7 +327,7 @@ class AuditLogger:
             if last_key:
                 kwargs['ExclusiveStartKey'] = last_key
             
-            response = self.table.query(**kwargs)
+            response = self._table().query(**kwargs)
             entries.extend(response['Items'])
             
             last_key = response.get('LastEvaluatedKey')
