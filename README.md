@@ -374,7 +374,7 @@ Quota is the CLI `quota` command or `GET /v1/quota/<tenant_id>`. A tenant with n
 
 [docs/RESULTS.md](docs/RESULTS.md) is the pytest run: **38 passed** in 3.34s, **52%** coverage of `src`, plus the secret-scan conclusion already written in [SECRET_SCAN_REPORT.md](SECRET_SCAN_REPORT.md).
 
-[docs/TECHNICAL.md](docs/TECHNICAL.md) is the `/v1` reference, DynamoDB tables, identity and AssumeRole behavior, the audit hash, and the threat model.
+[docs/TECHNICAL.md](docs/TECHNICAL.md) is the `/v1` reference, DynamoDB tables, identity and AssumeRole behavior, the audit hash, and the threat model. [docs/assumebound_Technical_Documentation.pdf](docs/assumebound_Technical_Documentation.pdf) is the longer technical document (API, tenant model, policy compiler, approvals, audit log, deployment, and the known defects at the documented revision).
 
 Further deploy notes are in [DEPLOY.md](DEPLOY.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Security notes that predate this README are in [docs/SECURITY.md](docs/SECURITY.md).
 
