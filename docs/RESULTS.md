@@ -13,29 +13,14 @@ Dependencies installed first: `pytest`, `pytest-cov`, `pytest-mock`, `moto` (Dyn
 ## Summary
 
 ```
-================== 4 failed, 34 passed, 61 warnings in 3.03s ===================
+======================= 38 passed, 63 warnings in 3.34s ========================
 ```
 
-38 tests collected. 34 passed. 4 failed. Coverage of `src` was **48%** (1166 statements, 606 missed). HTML coverage was written to `htmlcov/` (gitignored).
+38 tests collected. 38 passed. 0 failed. Coverage of `src` was **52%** (1166 statements, 558 missed). HTML coverage was written to `htmlcov/` (gitignored).
 
-Warnings are `DeprecationWarning` for `datetime.utcnow()` in `src/` and the integration fixtures.
+Warnings are `DeprecationWarning` for `datetime.utcnow()` in `src/` and the integration fixtures, plus Pydantic v1-style validator deprecations in `src/models.py`.
 
-## Failures
-
-All four failures are in `tests/unit/test_billing.py`. Each is decorated with `@patch("src.api....")` and fails before the body runs:
-
-```
-AttributeError: module 'src' has no attribute 'api'
-```
-
-| Test | Error |
-| --- | --- |
-| `test_tier_limit_enforcement_free` | `AttributeError: module 'src' has no attribute 'api'` |
-| `test_tier_limit_enforcement_team` | same |
-| `test_assume_role_respects_tier_limit` | same |
-| `test_assume_role_allows_under_tier_limit` | same |
-
-`src/` has no `__init__.py`. The patch lookup does not resolve the `api` submodule.
+The four `tests/unit/test_billing.py` cases that patch `src.api` now run. They used to fail while the patch was resolving `src.api`: `src/` was a namespace package (no `__init__.py`), and importing `src.api` calls `boto3.resource("dynamodb")` at module scope. With no region set, that raises `NoRegionError`, and `unittest.mock` then reports `AttributeError: module 'src' has no attribute 'api'` when the submodule import does not bind. `src/__init__.py` makes `src` a regular package, and `tests/conftest.py` sets `AWS_DEFAULT_REGION` before collection so the import succeeds.
 
 ## Passed tests
 
@@ -46,15 +31,19 @@ AttributeError: module 'src' has no attribute 'api'
 - `test_quota_enforcement`
 - `test_approval_flow`
 
-**Billing** (`tests/unit/test_billing.py`):
+**Billing** (`tests/unit/test_billing.py`), 11/11 passed:
 
 - `test_stripe_webhook_subscription_created`
 - `test_stripe_webhook_subscription_updated`
 - `test_stripe_webhook_subscription_deleted`
+- `test_tier_limit_enforcement_free`
+- `test_tier_limit_enforcement_team`
 - `test_tier_config_free`
 - `test_tier_config_team`
 - `test_tier_upgrade_flow`
 - `test_tier_downgrade_flow`
+- `test_assume_role_respects_tier_limit`
+- `test_assume_role_allows_under_tier_limit`
 
 **Crypto** (`tests/unit/test_crypto.py`), 9/9 passed:
 
@@ -93,7 +82,8 @@ AttributeError: module 'src' has no attribute 'api'
 ```
 Name                                Stmts   Miss  Cover
 -----------------------------------------------------------------
-src/api.py                            180    163     9%
+src/__init__.py                         0      0   100%
+src/api.py                            180    123    32%
 src/approvals/__init__.py               2      0   100%
 src/approvals/approval_manager.py      97     40    59%
 src/audit/__init__.py                   3      0   100%
@@ -101,10 +91,10 @@ src/audit/audit_log.py                120     52    57%
 src/audit/verifier.py                  38     29    24%
 src/audit_checkpoint.py                38     38     0%
 src/auth/__init__.py                    5      0   100%
-src/auth/identity.py                   46     36    22%
-src/auth/laptop.py                     55     40    27%
-src/auth/oidc.py                      120    103    14%
-src/auth/sandbox.py                    35     26    26%
+src/auth/identity.py                   46     33    28%
+src/auth/laptop.py                     55     38    31%
+src/auth/oidc.py                      120    101    16%
+src/auth/sandbox.py                    35     25    29%
 src/broker/__init__.py                  3      0   100%
 src/broker/credential_broker.py        56     30    46%
 src/broker/policy_compiler.py          86     29    66%
@@ -116,10 +106,10 @@ src/utils/config.py                    26      4    85%
 src/utils/crypto.py                    32      0   100%
 src/utils/exceptions.py                24      0   100%
 -----------------------------------------------------------------
-TOTAL                                1166    606    48%
+TOTAL                                1166    558    52%
 ```
 
-`src/utils/crypto.py` is fully covered. `src/api.py` and `src/audit_checkpoint.py` are effectively untested by this run.
+`src/utils/crypto.py` is fully covered. `src/audit_checkpoint.py` is still untested by this run. `src/api.py` is at 32% because the billing tests now import it and call `get_active_session_count`.
 
 ## Secret scan
 
