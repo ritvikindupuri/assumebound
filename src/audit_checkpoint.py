@@ -1,57 +1,45 @@
 """Audit checkpoint handler for DynamoDB Streams."""
-import json
-from typing import Dict, Any
+from typing import Any, Dict
+
 from aws_lambda_powertools import Logger
+
 from audit import AuditLogger
 
 logger = Logger()
 audit_logger = AuditLogger()
 
 CHECKPOINT_BATCH_SIZE = 100
-checkpoint_counters: Dict[str, int] = {}
 
 
 def handler(event: dict, context: Any) -> dict:
-    """Process DynamoDB stream events and create checkpoints."""
+    """Sign a checkpoint when a tenant's log crosses a batch boundary."""
     try:
-        for record in event.get('Records', []):
-            if record['eventName'] == 'INSERT':
-                process_insert(record)
-        
-        create_checkpoints_if_needed()
-        
+        added = _count_inserts(event)
+        for tenant_id, inserted in added.items():
+            _checkpoint_if_boundary(tenant_id, inserted)
         return {'statusCode': 200, 'body': 'Processed'}
-    
-    except Exception as e:
+    except Exception:
         logger.exception("Checkpoint handler error")
-        return {'statusCode': 500, 'body': str(e)}
+        return {'statusCode': 500, 'body': 'Checkpoint handler error'}
 
 
-def process_insert(record: dict) -> None:
-    """Process an INSERT record."""
-    try:
-        new_image = record['dynamodb'].get('NewImage', {})
+def _count_inserts(event: dict) -> Dict[str, int]:
+    added: Dict[str, int] = {}
+    for record in event.get('Records', []):
+        if record.get('eventName') != 'INSERT':
+            continue
+        new_image = record.get('dynamodb', {}).get('NewImage', {})
         tenant_id = new_image.get('tenant_id', {}).get('S')
-        
-        if not tenant_id:
-            return
-        
-        if tenant_id not in checkpoint_counters:
-            checkpoint_counters[tenant_id] = 0
-        
-        checkpoint_counters[tenant_id] += 1
-    
-    except Exception as e:
-        logger.warning(f"Failed to process insert: {e}")
+        if tenant_id:
+            added[tenant_id] = added.get(tenant_id, 0) + 1
+    return added
 
 
-def create_checkpoints_if_needed() -> None:
-    """Create checkpoints for tenants with enough entries."""
-    for tenant_id, count in checkpoint_counters.items():
-        if count >= CHECKPOINT_BATCH_SIZE:
-            try:
-                checkpoint = audit_logger.create_checkpoint(tenant_id, CHECKPOINT_BATCH_SIZE)
-                logger.info(f"Created checkpoint for tenant {tenant_id}: {checkpoint.checkpoint_id}")
-                checkpoint_counters[tenant_id] = 0
-            except Exception as e:
-                logger.warning(f"Failed to create checkpoint for {tenant_id}: {e}")
+def _checkpoint_if_boundary(tenant_id: str, inserted: int) -> None:
+    """Checkpoint from the durable log count, not an in-memory counter."""
+    total = len(audit_logger._get_entries(tenant_id))
+    previous = max(total - inserted, 0)
+    if total // CHECKPOINT_BATCH_SIZE <= previous // CHECKPOINT_BATCH_SIZE:
+        return
+    checkpoint = audit_logger.create_checkpoint(tenant_id, CHECKPOINT_BATCH_SIZE)
+    logger.info("Created checkpoint for tenant %s: %s", tenant_id, checkpoint.checkpoint_id)

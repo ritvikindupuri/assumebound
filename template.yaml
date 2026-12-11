@@ -2,6 +2,13 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: AssumeBound - AWS Credential Broker API for AI Agents
 
+Parameters:
+  LaptopSigningKey:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    Description: Secret used to sign short-lived laptop agent tokens. Use at least 32 random characters.
+
 Globals:
   Function:
     Runtime: python3.12
@@ -14,8 +21,12 @@ Globals:
         TENANTS_TABLE: !Ref TenantsTable
         SESSIONS_TABLE: !Ref SessionsTable
         AUDIT_LOG_TABLE: !Ref AuditLogTable
+        APPROVALS_TABLE: !Ref ApprovalsTable
+        LAPTOP_EXCHANGES_TABLE: !Ref LaptopExchangesTable
         AUDIT_BUCKET: !Ref AuditBucket
         KMS_KEY_ID: !Ref AuditKmsKey
+        S3_KMS_KEY_ID: !Ref AuditEncryptionKey
+        LAPTOP_SIGNING_KEY: !Ref LaptopSigningKey
         POWERTOOLS_SERVICE_NAME: assumebound
         LOG_LEVEL: INFO
 
@@ -189,6 +200,23 @@ Resources:
       SSESpecification:
         SSEEnabled: true
 
+  LaptopExchangesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: assumebound-laptop-exchanges
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: state_token
+          AttributeType: S
+      KeySchema:
+        - AttributeName: state_token
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+
   ApiKeysTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -221,7 +249,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !GetAtt AuditKmsKey.Arn
+              KMSMasterKeyID: !GetAtt AuditEncryptionKey.Arn
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -236,11 +264,28 @@ Resources:
             ExpirationInDays: 2555
             NoncurrentVersionExpirationInDays: 30
 
-  # KMS Key for Audit Log Signing
+  # Asymmetric key for audit checkpoint signatures. S3 cannot use this key.
   AuditKmsKey:
     Type: AWS::KMS::Key
     Properties:
       Description: AssumeBound audit log signing key
+      KeySpec: RSA_2048
+      KeyUsage: SIGN_VERIFY
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: Enable IAM policies
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+
+  # Symmetric key for S3 audit object encryption.
+  AuditEncryptionKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: AssumeBound audit export encryption key
       KeyPolicy:
         Version: '2012-10-17'
         Statement:
@@ -325,6 +370,7 @@ Resources:
                   - !GetAtt ApprovalsTable.Arn
                   - !GetAtt CustomersTable.Arn
                   - !GetAtt ApiKeysTable.Arn
+                  - !GetAtt LaptopExchangesTable.Arn
                   - !Sub ${SessionsTable.Arn}/index/*
                   - !Sub ${AuditLogTable.Arn}/index/*
                   - !Sub ${CustomersTable.Arn}/index/*
@@ -357,6 +403,13 @@ Resources:
                   - kms:DescribeKey
                   - kms:GetPublicKey
                 Resource: !GetAtt AuditKmsKey.Arn
+              - Effect: Allow
+                Action:
+                  - kms:Encrypt
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                  - kms:DescribeKey
+                Resource: !GetAtt AuditEncryptionKey.Arn
         - PolicyName: STSAssumeRole
           PolicyDocument:
             Version: '2012-10-17'
@@ -376,5 +429,9 @@ Outputs:
     Value: !Ref AuditBucket
   
   KmsKeyId:
-    Description: KMS key ID for audit log signing
+    Description: Asymmetric KMS key ID for audit log signing
     Value: !Ref AuditKmsKey
+
+  AuditEncryptionKeyId:
+    Description: Symmetric KMS key ID for audit object encryption
+    Value: !Ref AuditEncryptionKey

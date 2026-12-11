@@ -1,120 +1,24 @@
-"""Integration tests for full AssumeBound flow."""
-import pytest
-import boto3
-from moto import mock_aws
+"""Broker, approval, and audit tests against moto."""
 from datetime import datetime
-from src.models import (
-    Tenant, SessionPolicyRequest, PolicyAction, PolicyResource,
-    CredentialMode, IdentityType
-)
-from src.broker import CredentialBroker
-from src.audit import AuditLogger
+
+import pytest
+
 from src.approvals import ApprovalManager
-from src.utils.config import config
+from src.audit import AuditLogger
+from src.broker import CredentialBroker
+from src.models import (
+    CredentialMode,
+    IdentityType,
+    PolicyAction,
+    PolicyResource,
+    SessionPolicyRequest,
+    Tenant,
+)
+from utils.exceptions import ApprovalInvalidError, AuthorizationError
 
 
-@pytest.fixture
-def aws_credentials(monkeypatch):
-    """Mock AWS credentials."""
-    monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'testing')
-    monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'testing')
-    monkeypatch.setenv('AWS_SECURITY_TOKEN', 'testing')
-    monkeypatch.setenv('AWS_SESSION_TOKEN', 'testing')
-    monkeypatch.setenv('AWS_DEFAULT_REGION', 'us-east-1')
-
-
-@pytest.fixture
-def dynamodb_tables(aws_credentials):
-    """Create mock DynamoDB tables."""
-    with mock_aws():
-        dynamodb = boto3.resource('dynamodb', region_name='us-east-1')
-        
-        dynamodb.create_table(
-            TableName='assumebound-tenants',
-            KeySchema=[{'AttributeName': 'tenant_id', 'KeyType': 'HASH'}],
-            AttributeDefinitions=[{'AttributeName': 'tenant_id', 'AttributeType': 'S'}],
-            BillingMode='PAY_PER_REQUEST'
-        )
-        
-        dynamodb.create_table(
-            TableName='assumebound-sessions',
-            KeySchema=[{'AttributeName': 'session_id', 'KeyType': 'HASH'}],
-            AttributeDefinitions=[
-                {'AttributeName': 'session_id', 'AttributeType': 'S'},
-                {'AttributeName': 'tenant_id', 'AttributeType': 'S'},
-                {'AttributeName': 'created_at', 'AttributeType': 'N'},
-            ],
-            BillingMode='PAY_PER_REQUEST',
-            GlobalSecondaryIndexes=[
-                {
-                    'IndexName': 'tenant-index',
-                    'KeySchema': [
-                        {'AttributeName': 'tenant_id', 'KeyType': 'HASH'},
-                        {'AttributeName': 'created_at', 'KeyType': 'RANGE'},
-                    ],
-                    'Projection': {'ProjectionType': 'ALL'}
-                }
-            ]
-        )
-        
-        dynamodb.create_table(
-            TableName='assumebound-audit-log',
-            KeySchema=[{'AttributeName': 'log_id', 'KeyType': 'HASH'}],
-            AttributeDefinitions=[
-                {'AttributeName': 'log_id', 'AttributeType': 'S'},
-                {'AttributeName': 'tenant_id', 'AttributeType': 'S'},
-                {'AttributeName': 'timestamp', 'AttributeType': 'N'},
-            ],
-            BillingMode='PAY_PER_REQUEST',
-            GlobalSecondaryIndexes=[
-                {
-                    'IndexName': 'tenant-timestamp-index',
-                    'KeySchema': [
-                        {'AttributeName': 'tenant_id', 'KeyType': 'HASH'},
-                        {'AttributeName': 'timestamp', 'KeyType': 'RANGE'},
-                    ],
-                    'Projection': {'ProjectionType': 'ALL'}
-                }
-            ],
-            StreamSpecification={
-                'StreamEnabled': True,
-                'StreamViewType': 'NEW_IMAGE'
-            }
-        )
-        
-        dynamodb.create_table(
-            TableName='assumebound-approvals',
-            KeySchema=[{'AttributeName': 'approval_id', 'KeyType': 'HASH'}],
-            AttributeDefinitions=[{'AttributeName': 'approval_id', 'AttributeType': 'S'}],
-            BillingMode='PAY_PER_REQUEST'
-        )
-        
-        yield dynamodb
-
-
-@pytest.fixture
-def s3_bucket(aws_credentials):
-    """Create mock S3 bucket."""
-    with mock_aws():
-        s3 = boto3.client('s3', region_name='us-east-1')
-        s3.create_bucket(Bucket='assumebound-audit-123456789012')
-        yield s3
-
-
-@pytest.fixture
-def kms_key(aws_credentials):
-    """Create mock KMS key."""
-    with mock_aws():
-        kms = boto3.client('kms', region_name='us-east-1')
-        response = kms.create_key(Description='Test key')
-        key_id = response['KeyMetadata']['KeyId']
-        yield key_id
-
-
-@pytest.fixture
-def test_tenant():
-    """Create test tenant."""
-    return Tenant(
+def _tenant(**overrides):
+    data = dict(
         tenant_id='test-tenant',
         name='Test Tenant',
         role_arn='arn:aws:iam::123456789012:role/test-role',
@@ -126,75 +30,105 @@ def test_tenant():
         created_at=datetime.utcnow(),
         updated_at=datetime.utcnow(),
     )
+    data.update(overrides)
+    return Tenant(**data)
 
 
-@mock_aws
-def test_assume_role_flow(dynamodb_tables, test_tenant):
-    """Test full assume role flow."""
-    broker = CredentialBroker()
-    
-    policy_request = SessionPolicyRequest(
+def _policy(ttl=3600):
+    return SessionPolicyRequest(
         actions=[PolicyAction(service='s3', actions=['GetObject'])],
         resources=[PolicyResource(resource_type='bucket', arns=['arn:aws:s3:::test-bucket/*'])],
-        ttl=3600
+        ttl=ttl,
     )
-    
-    with pytest.raises(Exception):
-        session = broker.assume_role(
-            test_tenant,
-            policy_request,
-            'github_actions:test/repo:testuser'
-        )
 
 
-def test_audit_log_chain(dynamodb_tables, s3_bucket, kms_key):
-    """Test audit log hash chain."""
-    import os
-    os.environ['AUDIT_BUCKET'] = 'assumebound-audit-123456789012'
-    os.environ['KMS_KEY_ID'] = kms_key
-    
+def test_assume_role_succeeds_and_brokered_call_uses_stored_keys(aws):
+    """STS success must produce a session, including keys for brokered mode."""
+    broker = CredentialBroker()
+    session = broker.assume_role(
+        _tenant(),
+        _policy(),
+        'github_actions:test/repo:testuser',
+        identity_type=IdentityType.GITHUB_ACTIONS,
+    )
+
+    assert session.session_id
+    assert session.identity_type == IdentityType.GITHUB_ACTIONS
+    assert session.credentials['AccessKeyId']
+    assert session.credentials['SecretAccessKey']
+    assert session.sandbox_signing_key
+
+    result = broker.make_brokered_call(
+        session,
+        's3',
+        'GetObject',
+        {'Bucket': 'test-bucket', 'Key': 'hello.txt'},
+    )
+    assert result['Body'] == 'hello'
+
+
+def test_audit_log_chain(aws):
+    """Hash chain links entries and verifies."""
     logger = AuditLogger()
-    
     entry1 = logger.log_event(
         tenant_id='test-tenant',
         event_type='test',
         identity_type=IdentityType.GITHUB_ACTIONS,
         source_identity='test-user',
         action='test-action',
-        result='success'
+        result='success',
     )
-    
     entry2 = logger.log_event(
         tenant_id='test-tenant',
         event_type='test',
         identity_type=IdentityType.GITHUB_ACTIONS,
         source_identity='test-user',
         action='test-action',
-        result='success'
+        result='success',
     )
-    
+
     assert entry1.previous_hash == logger.GENESIS_HASH
     assert entry2.previous_hash == entry1.entry_hash
-    
     assert logger.verify_chain('test-tenant')
 
 
-def test_approval_flow(dynamodb_tables, test_tenant):
-    """Test approval request flow."""
+def test_approval_matches_policy_hash_and_rejects_self_approval(aws):
+    """Approvals bind to the compiled policy hash and require another approver."""
     manager = ApprovalManager()
-    
+    tenant = _tenant()
     policy_summary = {
         'actions': [{'service': 's3', 'actions': ['GetObject']}],
         'resources': [{'resource_type': 'bucket', 'arns': ['arn:aws:s3:::bucket/*']}],
         'ttl': 3600,
+        'policy_hash': 'abc123',
     }
-    
-    approval = manager.request_approval(test_tenant, 'test-session', policy_summary)
-    
+
+    approval = manager.request_approval(
+        tenant,
+        'test-session',
+        policy_summary,
+        requested_by='github_actions:org/repo:agent',
+    )
     assert approval.status.value == 'pending'
-    assert approval.approval_id is not None
-    
-    approved = manager.approve_request(approval.approval_id, 'admin')
-    
+    assert approval.request_hash == 'abc123'
+
+    with pytest.raises(AuthorizationError, match='own request'):
+        manager.approve_request(
+            approval.approval_id,
+            'github_actions:org/repo:agent',
+            authorized_approvers=['github_actions:org/repo:agent', 'laptop_agent:secadmin'],
+        )
+
+    approved = manager.approve_request(
+        approval.approval_id,
+        'laptop_agent:secadmin',
+        authorized_approvers=['laptop_agent:secadmin'],
+    )
     assert approved.status.value == 'approved'
-    assert approved.responded_by == 'admin'
+    assert approved.responded_by == 'laptop_agent:secadmin'
+
+    with pytest.raises(ApprovalInvalidError, match='hash'):
+        manager.check_approval(approval.approval_id, 'different-hash')
+
+    checked = manager.check_approval(approval.approval_id, 'abc123')
+    assert checked.status.value == 'used'

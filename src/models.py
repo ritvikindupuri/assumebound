@@ -42,6 +42,8 @@ class Tenant(BaseModel):
     created_at: datetime
     updated_at: datetime
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    approvers: List[str] = Field(default_factory=list)
+    oidc_issuers: List[str] = Field(default_factory=list)
     
     class Config:
         json_encoders = {
@@ -124,6 +126,8 @@ class Session(BaseModel):
     ttl: int
     credential_mode: CredentialMode
     credentials: Optional[Dict[str, str]] = None
+    policy: Optional[Dict[str, Any]] = None
+    sandbox_signing_key: Optional[str] = None
     
     class Config:
         json_encoders = {
@@ -184,6 +188,7 @@ class ApprovalRequest(BaseModel):
     expires_at: datetime
     responded_at: Optional[datetime]
     responded_by: Optional[str]
+    requested_by: Optional[str] = None
     ttl: int
     
     class Config:

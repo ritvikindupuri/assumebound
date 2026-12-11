@@ -124,6 +124,18 @@ def test_safe_wildcard_allowed(compiler):
     assert policy is not None
 
 
+def test_default_deny_uses_assumebound_tag(compiler):
+    """The default deny must match the AssumeBound session tag."""
+    request = SessionPolicyRequest(
+        actions=[PolicyAction(service='s3', actions=['GetObject'])],
+        resources=[PolicyResource(resource_type='bucket', arns=['arn:aws:s3:::my-bucket/*'])],
+        ttl=3600,
+    )
+    policy = compiler.add_default_deny(compiler.compile_policy(request))
+    condition = policy['Statement'][-1]['Condition']['StringNotEquals']
+    assert condition['aws:PrincipalTag/AssumeBound'] == 'true'
+
+
 def test_compute_policy_hash(compiler):
     """Test policy hash computation."""
     policy = {

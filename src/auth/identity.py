@@ -15,10 +15,12 @@ class IdentityVerifier:
         self.sandbox = SandboxVerifier()
         self.laptop = LaptopAuthenticator()
     
-    def verify_identity(self, token: str, identity_type: IdentityType, 
-                       metadata: Dict[str, Any] = None) -> Dict[str, Any]:
+    def verify_identity(self, token: str, identity_type: IdentityType,
+                       metadata: Dict[str, Any] = None,
+                       registered_issuers: list = None) -> Dict[str, Any]:
         """Verify identity based on type."""
         metadata = metadata or {}
+        issuers = list(registered_issuers or [])
         
         if identity_type == IdentityType.GITHUB_ACTIONS:
             return self.oidc.verify_github_actions(token)
@@ -27,7 +29,7 @@ class IdentityVerifier:
             issuer_url = metadata.get('issuer_url')
             if not issuer_url:
                 raise AuthenticationError("Kubernetes verification requires issuer_url")
-            return self.oidc.verify_kubernetes(token, issuer_url)
+            return self.oidc.verify_kubernetes(token, issuer_url, issuers)
         
         elif identity_type == IdentityType.SANDBOX_JWT:
             parent_session_id = metadata.get('parent_session_id')

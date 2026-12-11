@@ -74,9 +74,20 @@ class AssumeBoundClient:
         response.raise_for_status()
         return response.json()
     
-    def approve(self, approval_id: str, approver: str) -> Dict[str, Any]:
-        """Approve a request."""
-        payload = {'approver': approver}
+    def approve(
+        self,
+        approval_id: str,
+        identity_token: str,
+        identity_type: str = 'laptop_agent',
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Approve a request as a separate authorized identity."""
+        payload = {
+            'identity_token': identity_token,
+            'identity_type': identity_type,
+        }
+        if metadata:
+            payload['metadata'] = metadata
         
         response = requests.post(
             f'{self.api_url}/v1/approvals/{approval_id}/approve',
@@ -86,9 +97,20 @@ class AssumeBoundClient:
         response.raise_for_status()
         return response.json()
     
-    def deny(self, approval_id: str, denier: str) -> Dict[str, Any]:
-        """Deny a request."""
-        payload = {'denier': denier}
+    def deny(
+        self,
+        approval_id: str,
+        identity_token: str,
+        identity_type: str = 'laptop_agent',
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Deny a request as a separate authorized identity."""
+        payload = {
+            'identity_token': identity_token,
+            'identity_type': identity_type,
+        }
+        if metadata:
+            payload['metadata'] = metadata
         
         response = requests.post(
             f'{self.api_url}/v1/approvals/{approval_id}/deny',
@@ -144,11 +166,13 @@ def main():
     
     approve_parser = subparsers.add_parser('approve', help='Approve a request')
     approve_parser.add_argument('--approval-id', required=True, help='Approval ID')
-    approve_parser.add_argument('--approver', required=True, help='Approver name')
+    approve_parser.add_argument('--token', required=True, help='Approver identity token')
+    approve_parser.add_argument('--identity-type', default='laptop_agent', help='Approver identity type')
     
     deny_parser = subparsers.add_parser('deny', help='Deny a request')
     deny_parser.add_argument('--approval-id', required=True, help='Approval ID')
-    deny_parser.add_argument('--denier', required=True, help='Denier name')
+    deny_parser.add_argument('--token', required=True, help='Denier identity token')
+    deny_parser.add_argument('--identity-type', default='laptop_agent', help='Denier identity type')
     
     export_parser = subparsers.add_parser('export', help='Export audit log')
     export_parser.add_argument('--tenant-id', required=True, help='Tenant ID')
@@ -184,10 +208,10 @@ def main():
             )
         
         elif args.command == 'approve':
-            result = client.approve(args.approval_id, args.approver)
+            result = client.approve(args.approval_id, args.token, args.identity_type)
         
         elif args.command == 'deny':
-            result = client.deny(args.approval_id, args.denier)
+            result = client.deny(args.approval_id, args.token, args.identity_type)
         
         elif args.command == 'export':
             result = client.export_audit(

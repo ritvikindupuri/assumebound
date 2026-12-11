@@ -13,10 +13,15 @@ export default function Dashboard() {
   const [newApiKey, setNewApiKey] = useState('');
 
   useEffect(() => {
-    if (!authLoading && customer) {
-      fetchData();
+    if (authLoading) {
+      return;
     }
-  }, [authLoading, customer]);
+    if (!customer) {
+      router.replace('/login');
+      return;
+    }
+    fetchData();
+  }, [authLoading, customer, router]);
 
   const fetchData = async () => {
     try {

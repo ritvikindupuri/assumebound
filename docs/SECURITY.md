@@ -17,48 +17,47 @@ AssumeBound defends against:
 
 - Verifies JWT signature against GitHub's JWKS
 - Validates issuer is `https://token.actions.githubusercontent.com`
-- Extracts repository, workflow, actor, and run ID
-- Embeds source identity in AWS session tags
+- Reads repository, workflow, actor, and run ID when GitHub includes those claims
+- Sends the verified identity as STS `SourceIdentity` (sanitized to the STS character set, at most 64 characters)
+- Session tags are `AssumeBound`, `TenantId`, and `SessionId`
 
 **Security properties:**
-- GitHub signs tokens; cannot be forged
-- Short-lived (5 minutes)
-- Tied to specific workflow run
+- GitHub signs the token
+- The broker rejects a token whose `exp` has passed
+- A client-supplied `source_identity` is ignored
 
 ### Kubernetes Service Accounts
 
-- Verifies JWT against registered issuer's JWKS
-- Requires explicit issuer registration per tenant
-- Validates namespace and service account claims
-- SSRF protection: only HTTPS issuers, blocks private IPs
+- Verifies the JWT against the issuer's JWKS
+- The issuer must be listed on the tenant as `oidc_issuers` or `identity_issuers`
+- Records namespace and service account when `kubernetes.io` claims are present
+- SSRF protection: HTTPS only. Localhost, link-local, and private addresses are rejected, including a registered `https://127.0.0.1` issuer
 
 **Security properties:**
-- K8s cluster must be explicitly registered
-- Tokens bound to service account
-- Namespace isolation
+- An unregistered issuer is rejected
+- The JWKS host must match the registered issuer host or the built-in allowlist
 
 ### Sandbox JWTs
 
-- Minted by parent session using ephemeral key
-- Parent session ID embedded in token
-- TTL capped at parent's remaining time
-- Cannot outlive parent
+- `POST /v1/sandbox/tokens` mints an HMAC JWT from a parent session
+- The signing key is stored on the parent session and is not returned
+- TTL cannot exceed 3600 seconds or the parent's remaining life
+- The child issuance still sends its own session policy; the broker caps that policy's TTL with the token's `max_ttl`
 
 **Security properties:**
-- Delegation chain tracked in audit log
-- Parent can limit sandbox scopes
-- Sandbox revoked when parent expires
+- The child token does not outlive the parent
+- Scopes supplied at mint time are stored on the token. They are not a second policy compiler
 
 ### Laptop Agents
 
-- GitHub OAuth exchange
-- Short-lived agent token (5 minutes)
-- GitHub username embedded in source identity
+- `POST /v1/auth/laptop/start` stores a state token in DynamoDB
+- `POST /v1/auth/laptop/exchange` calls the GitHub user API with the supplied access token
+- The broker signs a 5-minute HMAC JWT with the stack parameter `LaptopSigningKey`
+- Source identity is `laptop_agent:<github login>`
 
 **Security properties:**
-- User must authenticate with GitHub
-- Cannot be automated (requires human login)
-- Limited TTL forces re-authentication
+- The signing key is the deployed secret, not a value generated per process
+- The token expires after 300 seconds
 
 ## Policy Compilation
 
@@ -112,10 +111,9 @@ Default mode: agents call AssumeBound API, which proxies to AWS.
 5. AssumeBound returns result to agent
 
 **Benefits:**
-- Credentials never leave AssumeBound
-- API calls logged per-action
-- Can inject additional constraints (e.g., MFA)
-- Can block calls in real-time
+- The HTTP response omits the STS keys. They stay on the session row
+- Each call is written to the audit log
+- An action outside the stored session policy is rejected
 
 **Tradeoffs:**
 - Higher latency (extra hop)
@@ -145,52 +143,36 @@ Optional mode: AssumeBound returns temporary credentials to agent.
 
 ## Approval Workflow
 
-### Hash Binding
+When `require_approval` is true, issuance returns `approval_required` and does not call STS yet. The stored `request_hash` is the SHA-256 of the canonical compiled IAM policy (`sort_keys=True`, compact separators), not a hash of the raw request body.
 
-Approval token bound to request hash:
+The approver must prove a different identity:
 
-1. Agent requests access with policy
-2. AssumeBound computes `policy_hash = SHA256(policy)`
-3. Approval stored: `{approval_id, policy_hash, ...}`
-4. Slack notification sent with approval_id and hash
-5. Approver clicks "Approve"
-6. Agent retries with `approval_token = approval_id`
-7. AssumeBound validates:
-   - Approval exists
-   - Status is APPROVED
-   - Request hash matches
-   - Not expired (5 minutes)
-   - Not already used
+1. The approve and deny routes require `identity_token` and `identity_type`.
+2. That token is verified with the same identity verifiers used for issuance.
+3. The resulting source identity must be listed on `tenant.approvers`.
+4. It must not equal `requested_by`. The requesting agent cannot approve its own request.
+5. An empty `approvers` list, a missing actor, or the identity `unknown` is rejected.
 
-**Prevents:**
-- Approval reuse: single-use tokens
-- Policy swap: hash must match
-- Stale approvals: 5-minute expiry
+A later issuance sends `approval_token` set to the approval id. `check_approval` accepts it only when the status is `approved`, the row is unexpired (300 seconds), and the compiled policy hash matches. A match marks the approval `used`. A different policy is a hash mismatch and does not consume the approval.
 
-### Slack Integration
+```bash
+./cli/assumebound --api-url "$API_URL" approve \
+  --approval-id "$APPROVAL_ID" \
+  --token "$APPROVER_TOKEN" \
+  --identity-type laptop_agent
+```
 
-AssumeBound posts approval requests to Slack webhook:
+The HTTP body is the same pair of fields:
 
 ```json
-{
-  "text": "🔐 AssumeBound Approval Request",
-  "blocks": [
-    {
-      "type": "section",
-      "fields": [
-        {"type": "mrkdwn", "text": "*Tenant:* customer-name"},
-        {"type": "mrkdwn", "text": "*Actions:* 2 action(s)"},
-        {"type": "mrkdwn", "text": "*Approval ID:* abc123"}
-      ]
-    }
-  ]
-}
+{"identity_token": "<approver token>", "identity_type": "laptop_agent"}
 ```
 
-Approver uses CLI or API:
-```bash
-assumebound approve --approval-id abc123 --approver admin@example.com
-```
+A successful response includes `responded_by` set to the verified source identity, for example `laptop_agent:secadmin`.
+
+### Slack notification
+
+If `slack_webhook_url` is set, the broker POSTs a message. The header text is `🔐 Credential Access Request`. Fields are the tenant name, a truncated session id, action count, resource count, approval id, and request hash, plus an expiry. The payload has no approve button. A failed webhook does not block creation of the approval. The approver still calls the authenticated approve route.
 
 ## Audit Log
 
@@ -199,17 +181,11 @@ assumebound approve --approval-id abc123 --approver admin@example.com
 Each entry includes:
 - Previous entry's hash
 - Current entry data (tenant, action, timestamp, etc.)
-- Chain hash: `SHA256(previous_hash || entry_hash)`
+- `entry_hash` is `SHA256(previous_hash + SHA256(canonical JSON of the entry fields))`
+- Canonical JSON uses `sort_keys=True` and compact separators
+- The timestamp inside that JSON is the shared `hash_timestamp` of the stored epoch milliseconds, so a DynamoDB `Decimal` and an exported numeric string verify the same way
 
 **Genesis:** First entry has `previous_hash = "0" * 64`
-
-**Verification:**
-```python
-for i, entry in enumerate(entries):
-    expected_prev = entries[i-1].entry_hash if i > 0 else GENESIS
-    assert entry.previous_hash == expected_prev
-    assert entry.entry_hash == SHA256(previous_hash || entry_data)
-```
 
 **Properties:**
 - Cannot delete entry without breaking chain
@@ -218,32 +194,22 @@ for i, entry in enumerate(entries):
 
 ### KMS-Signed Checkpoints
 
-Every 100 entries, AssumeBound creates checkpoint:
+The stack has two KMS keys:
 
-```json
-{
-  "checkpoint_id": "...",
-  "tenant_id": "...",
-  "entry_count": 100,
-  "final_hash": "...",
-  "kms_signature": "..."
-}
-```
+- `KmsKeyId` (`KMS_KEY_ID`) is RSA_2048 with usage `SIGN_VERIFY`. Checkpoints call `kms:Sign` with `RSASSA_PKCS1_V1_5_SHA_256`. The signature is stored as hex. `kms:Sign` cannot use a symmetric key.
+- `AuditEncryptionKeyId` (`S3_KMS_KEY_ID`) is a symmetric key. The audit bucket and checkpoint objects use it for SSE-KMS. S3 cannot use the RSA signing key as a CMK.
 
-Signature: `KMS.Sign(checkpoint_data, RSASSA_PKCS1_V1_5_SHA_256)`
-
-Stored in S3 with KMS encryption.
+The DynamoDB stream handler signs a checkpoint when a tenant's stored entry count crosses a multiple of 100. `AuditLogger.create_checkpoint` can also be called directly. The signed payload is canonical JSON of `checkpoint_id`, `tenant_id`, `start_log_id`, `end_log_id`, `entry_count`, and `final_hash`.
 
 **Verification (offline):**
-1. Export audit log from DynamoDB
-2. Download checkpoint from S3
-3. Verify chain integrity
-4. Verify checkpoint signature with KMS public key
+1. Export the audit log, or download the export from S3
+2. Download the checkpoint object
+3. Verify the hash chain
+4. Verify the signature with the RSA public key from `kms:GetPublicKey` on `KmsKeyId`, converted to PEM
 
 **Properties:**
-- Checkpoint proves log state at time T
-- KMS signature proves AssumeBound created checkpoint
-- Cannot forge checkpoint (need KMS key)
+- The signature checks with the RSA public key and PKCS1v15 SHA-256
+- The symmetric key encrypts the object; it does not sign the checkpoint
 
 ### Offline Verifier
 
@@ -270,25 +236,23 @@ valid = verifier.verify_checkpoint(checkpoint, public_key)
 print(valid)  # True
 ```
 
-## Rate Limiting
+## Request limits
 
-Per-tenant rate limits:
+The broker does not enforce a per-minute request rate. `Config.RATE_LIMIT_WINDOW` and `Config.RATE_LIMIT_MAX_REQUESTS` are unused.
 
-- 100 requests per minute (default)
-- Configurable per tenant
-- Sliding window
+Issuance rejects a new session when the tenant already has `metadata.max_agents` unexpired sessions. The default is 3.
 
-**Implementation:**
-- DynamoDB atomic counters
-- TTL cleanup
+The website limits signup and login to 5 attempts per 15 minutes and password reset to 3 per 15 minutes. Those checks allow the request if the rate-limit table call fails. Approval authorization rejects the request when the approver cannot be verified.
 
 ## Fail-Closed
 
 AssumeBound fails closed on errors:
 
-- OIDC verification fails → 401 Unauthorized
-- Policy compilation fails → 400 Bad Request
-- AssumeRole fails → 403 Forbidden
+- Identity verification fails → 401
+- The approver is not on `tenant.approvers`, or is the requester → 403
+- AssumeRole fails → 403
+- Unknown tenant → 404
+- Policy validation fails, or the approval hash does not match → 400
 - Approval required → 200 with `status: approval_required`
 
 **Never returns partial credentials or allows unauthorized access.**
@@ -296,31 +260,21 @@ AssumeBound fails closed on errors:
 ## Tenant Isolation
 
 Each tenant has:
-- Unique external ID (32+ bytes)
-- Separate role in customer account
-- Separate audit log chain
+- An external ID sent on `AssumeRole`. The customer role template requires at least 32 characters
+- A role ARN in the customer account
+- Its own hash chain in the shared audit table, keyed by `tenant_id`
 
-Cross-tenant access impossible:
-- Session IDs include tenant ID
-- All queries filtered by tenant_id
-- DynamoDB LSI on tenant_id
+Session ids are random `token_urlsafe` values. They do not embed the tenant id. Audit and session lookups that are scoped to a tenant use the `tenant-timestamp-index` and `tenant-index` global secondary indexes. A caller who already has another tenant's `session_id` can pass it to `POST /v1/actions`.
 
 ## Monitoring
 
-### CloudWatch Metrics
+### Logs
 
-- AssumeRole success/failure rate
-- Brokered call latency
-- Approval request rate
-
-### CloudWatch Alarms
-
-- AssumeRole failure rate > 10%
-- Approval request spike
+The API writes structured Lambda logs. It does not publish custom CloudWatch metrics for AssumeRole, brokered-call latency, or approvals. Lambda's own invocation and error metrics are available. Platform alarms are described in `docs/DEPLOYMENT.md`.
 
 ### CloudTrail
 
-All STS AssumeRole calls logged:
+STS `AssumeRole` is an AWS API call. With CloudTrail enabled, those events include:
 - Role ARN
 - External ID
 - Source identity
@@ -346,10 +300,10 @@ All STS AssumeRole calls logged:
 
 ### Compromised OIDC Token
 
-- GitHub tokens expire in 5 minutes
-- K8s tokens expire per cluster policy
-- Sandbox tokens bound to parent TTL
-- Laptop agent tokens expire in 5 minutes
+- The broker rejects a GitHub OIDC token whose `exp` has passed
+- Kubernetes token lifetime is whatever the cluster put in `exp`
+- A sandbox token cannot outlive its parent session
+- Laptop agent tokens expire after 300 seconds
 
 **No persistent credentials to rotate.**
 
@@ -357,23 +311,22 @@ All STS AssumeRole calls logged:
 
 ### SOC 2 Type II
 
-- Audit log provides evidence
-- Access controls documented
-- Incident response procedures
-- Availability monitoring
+- The audit log is evidence of broker actions
+- Identity checks and the approver allowlist are the access controls in this service
+- Incident steps are below
 
 ### ISO 27001
 
 - Risk assessment: threat model
 - Access control: identity verification
 - Cryptography: KMS signing
-- Logging: immutable audit trail
+- Logging: hash-chained audit log with an RSA-signed checkpoint
 
 ### HIPAA
 
 - Audit trails: required
 - Access controls: required
-- Encryption: at rest (KMS) and in transit (TLS)
+- Encryption: S3 audit objects use the symmetric KMS key. DynamoDB tables enable SSE. API traffic uses TLS
 - Minimum necessary: session policies
 
 ## Best Practices
