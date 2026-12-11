@@ -35,29 +35,29 @@ The Function URL is `AuthType: NONE`. These routes do not check an `Authorizatio
 
 **Onboarding**
 
-1 · Sign up: the account owner signs up on the website so AssumeBound has an account for them.
-2 · API key: the website returns a new API key to the owner so they can copy it once.
-3 · Save tenant: the website saves the AWS connection so later requests know which account to use.
+- **1 · Sign up:** the account owner signs up on the website so AssumeBound has an account for them.
+- **2 · API key:** the website returns a new API key to the owner so they can copy it once.
+- **3 · Save tenant:** the website saves the AWS connection so later requests know which account to use.
 
 **Requesting access**
 
-4 · Identity token: the agent sends its signed identity token to the API to ask for credentials.
-5 · Tenant data: the API reads the saved account settings so it knows which role it may use.
-6 · Ask approval: the API sends Slack a notice so a person can decide before access is granted.
-7 · Approve or deny: the caller sends the API a yes or no so the request can proceed or stop.
+- **4 · Identity token:** the agent sends its signed identity token to the API to ask for credentials.
+- **5 · Tenant data:** the API reads the saved account settings so it knows which role it may use.
+- **6 · Ask approval:** the API sends Slack a notice so a person can decide before access is granted.
+- **7 · Approve or deny:** the caller sends the API a yes or no so the request can proceed or stop.
 
 **Audit**
 
-8 · Audit stream: saved audit records stream to the checkpoint worker so the log can be sealed.
-9 · KMS sign: the checkpoint worker sends the checkpoint to KMS so a signature can prove it was not changed.
-10 · Store checkpoint: the signed checkpoint is stored so the audit trail can be kept.
+- **8 · Audit stream:** saved audit records stream to the checkpoint worker so the log can be sealed.
+- **9 · KMS sign:** the checkpoint worker sends the checkpoint to KMS so a signature can prove it was not changed.
+- **10 · Store checkpoint:** the signed checkpoint is stored so the audit trail can be kept.
 
 **Using AWS**
 
-11 · AssumeRole: the API asks STS to assume the customer's role for this one request.
-12 · Session policy: STS attaches a session policy so the role can do only what was asked.
-13 · Brokered call: the API makes the AWS call on the agent's behalf, and the keys stay with the broker.
-14 · Mint creds: the API returns short-lived keys to the caller when the account is set to hand keys out.
+- **11 · AssumeRole:** the API asks STS to assume the customer's role for this one request.
+- **12 · Session policy:** STS attaches a session policy so the role can do only what was asked.
+- **13 · Brokered call:** the API makes the AWS call on the agent's behalf, and the keys stay with the broker.
+- **14 · Mint creds:** the API returns short-lived keys to the caller when the account is set to hand keys out.
 
 The full details are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
