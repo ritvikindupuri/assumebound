@@ -18,7 +18,7 @@ AssumeBound brokers short-lived AWS access for AI agents. This file matches the 
 - The website limits signup and login to 5 attempts per 15 minutes and password reset to 3 per 15 minutes. Those checks allow the request if the rate-limit table call fails.
 - Concurrent sessions are capped by `metadata.max_agents` (default 3) at issuance.
 - Pydantic models still use v1 validators. They run on Pydantic v2 and emit deprecation warnings.
-- `docs/SECURITY.md` and `docs/DEPLOYMENT.md` still describe older approval and rate-limit behavior in places.
+- `docs/SECURITY.md` and `docs/DEPLOYMENT.md` describe the authenticated approval flow and the two KMS keys. `docs/assumebound_Technical_Documentation.pdf` was not regenerated.
 
 ## Tests and website
 

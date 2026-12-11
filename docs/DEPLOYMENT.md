@@ -42,7 +42,7 @@ pip install -r requirements-dev.txt
 pytest tests/ -v
 ```
 
-Expected: 16+ tests passing with mocked AWS services.
+Expected: 35 tests passing. Coverage of `src/` is 80% when `pytest.ini` is used (`python3 -m pytest` from the repository root).
 
 ### 5. Validate SAM Template
 
@@ -75,6 +75,7 @@ You'll be prompted for:
 
 - **Stack Name**: `assumebound` (recommended)
 - **AWS Region**: `us-east-1` (or your preferred region)
+- **LaptopSigningKey**: at least 16 random characters. This secret signs laptop-agent JWTs. It has no default
 - **Confirm changes before deploy**: `Y`
 - **Allow SAM CLI IAM role creation**: `Y`
 - **Disable rollback**: `N`
@@ -95,11 +96,14 @@ aws cloudformation describe-stacks \
 Save these values:
 - **ApiUrl**: Function URL for API access
 - **AuditBucketName**: S3 bucket for audit exports
-- **KmsKeyId**: KMS key ID for audit signatures
+- **KmsKeyId**: RSA_2048 `SIGN_VERIFY` key. Checkpoints call `kms:Sign` with `RSASSA_PKCS1_V1_5_SHA_256` on this key
+- **AuditEncryptionKeyId**: symmetric key. The audit bucket and exported objects use it for SSE-KMS
 
-### Step 4: Export KMS Public Key
+`kms:Sign` cannot use the symmetric key, and S3 cannot use the RSA key as a CMK. Keep the two ids separate. `GetPublicKey` works only on `KmsKeyId`.
 
-For offline audit verification:
+### Step 4: Export the RSA public key
+
+For offline checkpoint verification:
 
 ```bash
 KMS_KEY_ID=$(aws cloudformation describe-stacks \
@@ -108,15 +112,14 @@ KMS_KEY_ID=$(aws cloudformation describe-stacks \
   --output text)
 
 aws kms get-public-key \
-  --key-id $KMS_KEY_ID \
-  --output text \
-  --query PublicKey | base64 -d > kms-public-key.der
+  --key-id "$KMS_KEY_ID" \
+  --query PublicKey \
+  --output text | base64 -d > kms-public-key.der
 
-# Convert to PEM format
-openssl rsa -pubin -inform DER -in kms-public-key.der -outform PEM -out kms-public-key.pem
-
-# Store securely for audit verification
+openssl pkey -pubin -inform DER -in kms-public-key.der -out kms-public-key.pem
 ```
+
+`src/audit/verifier.py` loads that PEM and checks the hex signature with PKCS1v15 and SHA-256. The signed message is canonical JSON of `checkpoint_id`, `tenant_id`, `start_log_id`, `end_log_id`, `entry_count`, and `final_hash`.
 
 ## Customer Onboarding
 
@@ -221,38 +224,50 @@ curl -X POST https://<API_URL>/assume-role \
 
 ## Configuration
 
-### Enable Slack Approvals
+### Enable approvals
 
-For a tenant that requires approvals:
+Set `require_approval` and a non-empty `approvers` list. Each entry is a verified source identity, such as `laptop_agent:secadmin` or `github_actions:org/repo:octocat`. An empty list rejects every approve and deny call. The identity that requested the credentials cannot approve that request, even if it is on the list.
 
 ```bash
-# 1. Create Slack Incoming Webhook in Slack workspace
-# 2. Update tenant:
-
 aws dynamodb update-item \
   --table-name assumebound-tenants \
   --key '{"tenant_id": {"S": "customer-name"}}' \
-  --update-expression "SET require_approval = :ra, slack_webhook_url = :url" \
+  --update-expression "SET require_approval = :ra, approvers = :approvers, slack_webhook_url = :url" \
   --expression-attribute-values '{
     ":ra": {"BOOL": true},
+    ":approvers": {"L": [{"S": "laptop_agent:secadmin"}]},
     ":url": {"S": "https://hooks.slack.com/services/YOUR/WEBHOOK/URL"}
   }'
 ```
 
-### Register Kubernetes Issuer
+`slack_webhook_url` is optional. When it is set, the broker POSTs the approval id and the compiled policy hash. The Slack message has no approve button. A failed webhook does not block the pending approval.
 
-For Kubernetes service account authentication:
+The approver calls the API with their own identity token:
 
 ```bash
-# Add to tenant's metadata
-ISSUER_URL="https://kubernetes.example.com"
+curl -X POST "https://<API_URL>/v1/approvals/<APPROVAL_ID>/approve" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "identity_token": "<APPROVER_TOKEN>",
+    "identity_type": "laptop_agent"
+  }'
+```
 
+Deny is `POST /v1/approvals/<APPROVAL_ID>/deny` with the same body. `/approve/<id>` and `/deny/<id>` are aliases. The CLI flags are `--approval-id`, `--token`, and `--identity-type`.
+
+The agent then repeats `POST /v1/credentials` with `approval_token` set to that approval id and the same policy. A different policy fails the hash check.
+
+### Register a Kubernetes issuer
+
+Put the issuer on `oidc_issuers` (or `identity_issuers`). `metadata.k8s_issuers` is not read. The URL must be `https` and must not be a private, loopback, or link-local host. `allowed_identity_types` must include `kubernetes`.
+
+```bash
 aws dynamodb update-item \
   --table-name assumebound-tenants \
   --key '{"tenant_id": {"S": "customer-name"}}' \
-  --update-expression "SET metadata = :meta" \
+  --update-expression "SET oidc_issuers = :issuers" \
   --expression-attribute-values '{
-    ":meta": {"S": "{\"k8s_issuers\": [\"'$ISSUER_URL'\"]}"}
+    ":issuers": {"L": [{"S": "https://kubernetes.example.com"}]}
   }'
 ```
 
@@ -270,21 +285,12 @@ aws dynamodb update-item \
 
 ## Monitoring
 
-### CloudWatch Dashboards
+### CloudWatch
 
-Create a dashboard:
-
-```bash
-aws cloudwatch put-dashboard \
-  --dashboard-name assumebound \
-  --dashboard-body file://cloudwatch-dashboard.json
-```
-
-Key metrics to monitor:
-- Lambda invocation count
-- Lambda errors
+This repository does not include a dashboard document. The API does not publish custom CloudWatch metrics. Useful platform metrics:
+- Lambda invocation count and errors for the API function
 - DynamoDB throttles
-- API Gateway 4xx/5xx errors
+- The Function URL is not an API Gateway, so API Gateway 4xx/5xx metrics do not apply to this stack
 
 ### CloudWatch Alarms
 
@@ -307,7 +313,7 @@ aws cloudwatch put-metric-alarm \
 
 ### DynamoDB Backups
 
-Enable point-in-time recovery (already enabled in template):
+Point-in-time recovery is enabled on `assumebound-tenants` in the template. The other tables do not set it. To turn it on for that table again:
 
 ```bash
 aws dynamodb update-continuous-backups \
@@ -422,7 +428,7 @@ curl https://token.actions.githubusercontent.com/.well-known/openid-configuratio
 - [ ] Enable VPC Flow Logs if Lambda is in VPC
 - [ ] Set up AWS Config rules for compliance
 - [ ] Enable GuardDuty
-- [ ] Rotate KMS keys annually
+- [ ] Turn on automatic rotation for the symmetric audit encryption key. The RSA signing key does not support automatic rotation; keep its public key to verify older checkpoints if you replace it
 - [ ] Review IAM policies quarterly
 - [ ] Enable MFA for all admin access
 - [ ] Set up AWS Backup for DynamoDB
@@ -440,15 +446,15 @@ For 1000 requests/month:
 - Lambda: $0.00
 - DynamoDB: ~$1.25 (on-demand)
 - S3: ~$0.50
-- KMS: ~$1.00
-- **Total: ~$2.75/month**
+- KMS: ~$2.00 for the RSA signing key and the symmetric encryption key
+- **Total: ~$3.75/month**
 
 For 100,000 requests/month:
 - Lambda: ~$2.00
 - DynamoDB: ~$25.00
 - S3: ~$5.00
-- KMS: ~$1.00
-- **Total: ~$33/month**
+- KMS: ~$2.00 for the two customer managed keys
+- **Total: ~$34/month**
 
 ### Optimization Tips
 
