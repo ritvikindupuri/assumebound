@@ -195,34 +195,82 @@ pytest
 
 ## Usage guide
 
-### Website
+The website steps below need the site from [Setup](#setup) to be running. Those pages import `website/src/lib`, and that folder is not in this repository.
 
-**Sign up** (`/signup`). Fields: full name, email, password. Submit sends `POST /api/auth/signup`. On success the response sets a `session_id` cookie, returns `csrf_token` (the page stores it in `sessionStorage`), and `router.push('/dashboard')`. Duplicate email returns 400 `Email already registered`. The handler also calls `checkRateLimit` for 5 attempts per 15 minutes per IP; the limiter itself lives in the missing lib.
+### Quick start
 
-**Log in** (`/login`). Email and password, `POST /api/auth/login`, same cookie and CSRF behavior, then `/dashboard`.
+1. Click **Get started**, create the account, and you land on the dashboard.
+2. If **External ID** is on the page, click **Copy**, then click **🚀 Launch Stack in AWS**.
+3. Run `assume-role` with your API URL and identity token.
+4. If Slack shows **Credential Access Request**, run `approve`, then run `assume-role` again with `--approval-token`.
+5. Run `call` with the session id. The broker returns an error before AWS runs the call. The message is in [Troubleshooting](#troubleshooting).
 
-**Password reset.** There is no reset page in `website/src/pages`. `POST /api/auth/request-reset` with `{email}` always returns success (the handler does not reveal whether the address exists) and, when the customer is found, stores a reset token and sends mail. It rate-limits to 3 attempts per 15 minutes per IP. `POST /api/auth/reset-password` with `{token, password}` requires a password of at least 8 characters and returns `{success: true}` after the hash is stored.
+### Create an account
 
-**Log out.** The dashboard calls `logout` from `useAuth` (not in this tree). `POST /api/auth/logout` exists.
+**What this does:** Makes your login and opens the dashboard.
 
-**Dashboard** (`/dashboard`), after `useAuth` resolves:
+1. On the home page, click **Get started**.
+2. Type your name in **Full name**.
+3. Type your email in **Email address**.
+4. Type a password of at least 8 characters in **Password (min 8 characters)**.
+5. Click **Create account**. While it sends, the label changes to **Creating account...**.
+6. You should land on `/dashboard`. The header reads **AssumeBound Dashboard**, and your email sits next to **Logout**.
+7. Click **Logout** when you want to leave.
 
-- Header shows `customer.email` and Logout.
-- AWS card shows `tenant.external_id` with a Copy button. **Launch Stack in AWS** opens the AWS console URL hard-coded in `dashboard.tsx` (template URL `https://assumebound-templates.s3.amazonaws.com/customer-onboarding.yaml` and `param_ExternalId`). The Role ARN box is displayed with placeholder `arn:aws:iam::123456789012:role/AssumeBound-Role`. The page does not attach an `onChange` or a save button. Saving is `PUT /api/dashboard/tenant` with JSON `aws_account_id`, `role_arn`, `identity_issuers`.
-- API keys: type a name (the button stays disabled while the name is empty), **Create Key**, `POST /api/dashboard/api-keys`. The plaintext `api_key` is shown once in a yellow banner. The list rows show `name`, `created_at`, and Active or Revoked. The page does not call `DELETE`; the route accepts `DELETE` with `{api_key_id}` to revoke.
+### Sign in
 
-There is no dashboard screen for registering agents, editing policies, approving requests, or reading the audit log. Those are the `/v1` API and the CLI. `/demo` is a static before/after of a prompt-injection story; it does not call the API.
+**What this does:** Opens the dashboard for an account you already created.
 
-**`/demo`.** Toggle **Without AssumeBound** / **With AssumeBound**. The first panel shows example keys `AKIAIOSFODNN7EXAMPLE` and a truncated secret, then a hidden instruction to print them. The second panel shows `POST /v1/credentials` with `s3:GetObject`, `arn:aws:s3:::project-docs/*`, and `ttl: 900`, then `POST /v1/actions`. Those strings are the page copy, not a live session.
+1. On the home page, click **Login**.
+2. Type your email in **Email address**.
+3. Type your password in **Password**.
+4. Click **Sign in**. While it sends, the label changes to **Signing in...**.
+5. You should land on `/dashboard` and see your email next to **Logout**.
 
-### CLI
+### Connect your AWS account
 
-`--api-url` is required. Successful commands print indented JSON of the response body. HTTP failures print `HTTP Error: ...` and the response text, then exit 1.
+**What this does:** Shows the external ID and opens AWS CloudFormation so you can create the role the broker assumes.
 
-Assume role (brokered mode returns no `credentials` key):
+1. Open `/dashboard`.
+2. Wait until **AssumeBound Dashboard** appears. A full-page **Loading...** means the page is still fetching.
+3. Look at the **AWS Configuration** card.
+4. If the card says `Loading configuration...`, stop here. This page has no button that creates the connection. See [Troubleshooting](#troubleshooting).
+5. Click **Copy** next to **External ID**.
+6. Click **🚀 Launch Stack in AWS**. A new tab opens the CloudFormation review page with that external ID filled in.
+7. On the AWS page, click **Create stack**.
+8. Return to the dashboard.
+9. Look at **Role ARN**. The box shows the saved value. When it is empty, the example text is `arn:aws:iam::123456789012:role/AssumeBound-Role`. Typing in the box does nothing, and there is no Save button.
+
+### Create an API key
+
+**What this does:** Creates a dashboard key, shows it once, and does not pass that key to the CLI or the MCP server.
+
+1. On the dashboard, find the **API Keys** card.
+2. Type a name in **Key name (e.g., Production CI/CD)**.
+3. Click **Create Key**. The button stays disabled until the name box has text.
+4. Copy the key from the yellow box. The box says **Save this API key - it won't be shown again**.
+5. Look at the list under the form. The new row shows the name, **Created:** and today's date, and a green **Active** label.
+
+### Get credentials for an agent
+
+**What this does:** Sends the caller's token and the AWS actions it is asking for.
+
+1. From the repository root, set `API_URL` to the API URL from [Setup](#setup):
 
 ```bash
-./cli/assumebound --api-url "$API_URL" assume-role \
+export API_URL="https://your-api-url"
+```
+
+2. Set `IDENTITY_TOKEN` to the token that proves who the caller is. For a GitHub Actions job, use the token GitHub Actions issues for that job:
+
+```bash
+export IDENTITY_TOKEN="the-github-actions-token"
+```
+
+3. Run:
+
+```bash
+python3 cli/assumebound --api-url "$API_URL" assume-role \
   --tenant-id acme-co \
   --token "$IDENTITY_TOKEN" \
   --identity-type github_actions \
@@ -231,111 +279,162 @@ Assume role (brokered mode returns no `credentials` key):
   --ttl 3600
 ```
 
-The handler returns one of these bodies (mint mode adds `credentials`):
-
-```json
-{
-  "session_id": "<token_urlsafe>",
-  "expires_at": "<iso8601>",
-  "credential_mode": "brokered_call"
-}
-```
+4. Read the terminal. You should see a line starting with `HTTP Error:` and then one JSON `error`:
+   - `Tenant not found: acme-co` when the broker has no tenant with that id.
+   - `Invalid token: ...` when the token is not a real GitHub Actions token.
+   - `AssumeRole failed: ...` when AWS rejects the role.
+   - `Internal server error` when AWS accepts the role. No session id is printed. See [Troubleshooting](#troubleshooting).
+5. If the tenant row has approval required, and the token is valid, the terminal prints this instead. Copy `approval_id` and continue in the next section:
 
 ```json
 {
   "status": "approval_required",
-  "approval_id": "<token_urlsafe>",
-  "expires_at": "<iso8601>"
+  "approval_id": "<id>",
+  "expires_at": "<time>"
 }
 ```
 
-Retry after approval with `--approval-token`. Other flags: `--identity-type` (default `github_actions`).
+### Approve or deny a request
 
-Brokered call:
+**What this does:** Records a yes or no. Slack only displays the request, and the message has no Approve or Deny button.
+
+1. Open the Slack channel that receives the webhook.
+2. Find the message whose header is **Credential Access Request**.
+3. Copy the **Approval ID** in that message.
+4. Put it in the shell:
 
 ```bash
-./cli/assumebound --api-url "$API_URL" call \
+export APPROVAL_ID="the-approval-id"
+```
+
+5. Run:
+
+```bash
+python3 cli/assumebound --api-url "$API_URL" approve \
+  --approval-id "$APPROVAL_ID" \
+  --approver alice@example.com
+```
+
+6. You should see:
+
+```json
+{
+  "status": "approved",
+  "approval_id": "<id>",
+  "responded_by": "alice@example.com"
+}
+```
+
+7. To refuse the request, run:
+
+```bash
+python3 cli/assumebound --api-url "$API_URL" deny \
+  --approval-id "$APPROVAL_ID" \
+  --denier alice@example.com
+```
+
+8. You should see `"status": "denied"` and `"responded_by"` set to the name you passed.
+9. Run `assume-role` again with the same actions and `--approval-token`:
+
+```bash
+python3 cli/assumebound --api-url "$API_URL" assume-role \
+  --tenant-id acme-co \
+  --token "$IDENTITY_TOKEN" \
+  --identity-type github_actions \
+  --actions '[{"service":"s3","actions":["GetObject"]}]' \
+  --resources '[{"resource_type":"bucket","arns":["arn:aws:s3:::my-bucket/*"]}]' \
+  --ttl 3600 \
+  --approval-token "$APPROVAL_ID"
+```
+
+10. You should see `HTTP Error:` and `{"error": "Request hash mismatch"}`. See [Troubleshooting](#troubleshooting).
+
+### Use the CLI
+
+**What this does:** Sends one AWS API call through the broker. It needs a session id.
+
+1. Set the session id:
+
+```bash
+export SESSION_ID="the-session-id"
+```
+
+2. Run:
+
+```bash
+python3 cli/assumebound --api-url "$API_URL" call \
   --session-id "$SESSION_ID" \
   --service s3 \
   --action GetObject \
   --parameters '{"Bucket":"my-bucket","Key":"object"}'
 ```
 
-`GetObject` is converted to boto3 `get_object`. The body is `{"result": ...}` with `ResponseMetadata` removed. A session that has no stored credentials gets HTTP 400 from `make_brokered_call`.
+3. If that session id is not saved, you should see `HTTP Error:` and `{"error": "Session not found"}`.
+4. If a brokered session was saved without keys, you should see `HTTP Error:` and `{"error": "Session has no credentials"}`. See [Troubleshooting](#troubleshooting).
+5. Run `python3 cli/assumebound --help` to list the commands. They are `assume-role`, `call`, `approve`, `deny`, and `export`. Every command needs `--api-url`.
 
-Approve or deny:
+### Use the MCP server
 
-```bash
-./cli/assumebound --api-url "$API_URL" approve \
-  --approval-id "$APPROVAL_ID" --approver alice@example.com
+**What this does:** Lets an MCP client ask for a session and send one AWS call, through the same broker routes as the CLI.
 
-./cli/assumebound --api-url "$API_URL" deny \
-  --approval-id "$APPROVAL_ID" --denier alice@example.com
-```
-
-```json
-{"status": "approved", "approval_id": "<id>", "responded_by": "alice@example.com"}
-```
-
-Export:
+1. Set `ASSUMEBOUND_API_URL` to the API URL from [Setup](#setup):
 
 ```bash
-./cli/assumebound --api-url "$API_URL" export \
+export ASSUMEBOUND_API_URL="$API_URL"
+```
+
+2. Start the server from the repository root:
+
+```bash
+ASSUMEBOUND_API_URL="$API_URL" python3 mcp/server.py
+```
+
+3. You should see the process stay open and print nothing. A client talks to it on standard input.
+4. Call the tool `grant_access` with `tenant_id`, `identity_token`, `actions`, and `resources`.
+5. If the broker asks for approval, the tool text starts with `⏳ Approval required` and includes `Approval ID:`.
+6. A saved session starts with `✅ Access granted` and includes `Session ID:` and `Mode:`. The errors from `assume-role` come back as `❌ HTTP Error:`.
+7. Call the tool `brokered_action` with `session_id`, `service`, `action`, and `parameters`.
+8. A failed call starts with `❌ HTTP Error:`. A completed call starts with `✅ Call successful`.
+
+### Export the audit log
+
+**What this does:** Writes the audit log for a date range to the audit bucket and prints the file path.
+
+1. Run:
+
+```bash
+python3 cli/assumebound --api-url "$API_URL" export \
   --tenant-id acme-co \
   --start-date 2026-01-01T00:00:00 \
   --end-date 2026-12-31T00:00:00
 ```
 
-### MCP
+2. When the file is written, you should see:
 
-`grant_access` POSTs `/v1/credentials`. Required arguments: `tenant_id`, `identity_token`, `actions`, `resources`. Optional: `ttl` (default 3600), `identity_type` (default `github_actions`). The tool does not accept `approval_token`.
-
-On approval the tool text is:
-
-```
-⏳ Approval required
-
-Approval ID: <approval_id>
-Expires: <expires_at>
-
-Please approve this request and retry with the approval token.
+```json
+{
+  "export_path": "s3://<audit-bucket>/exports/acme-co/<id>.json",
+  "tenant_id": "acme-co",
+  "start_date": "2026-01-01T00:00:00",
+  "end_date": "2026-12-31T00:00:00"
+}
 ```
 
-Otherwise:
+3. If the API cannot write the file, you should see `HTTP Error:` and `{"error": "Internal server error"}`.
 
-```
-✅ Access granted
+### Troubleshooting
 
-Session ID: <session_id>
-Expires: <expires_at>
-Mode: <credential_mode>
-```
-
-If the JSON contains `credentials`, it appends a line `⚠️ Credentials available in mint mode`.
-
-`brokered_action` POSTs `/v1/actions` and returns:
-
-```
-✅ Call successful
-
-Service: s3
-Action: GetObject
-
-Result:
-{ ... }
-```
-
-HTTP errors from either tool come back as `❌ HTTP Error: ...` plus the response text.
-
-### Slack approval
-
-The webhook body is built in `src/approvals/approval_manager.py`. Header text is `🔐 Credential Access Request`. Fields are the tenant name, a session id truncated to 16 characters, the number of actions, the number of resources, the approval id, and the request hash, plus an expiry. Approving is the CLI `approve` command or `POST /v1/approvals/<approval_id>/approve` with `{"approver": "..."}`. The approval id is the token; the route does not authenticate the approver. The caller then repeats `assume-role` with `--approval-token`.
-
-### Audit log
-
-Export with the CLI `export` command. The response `export_path` is `s3://<audit bucket>/exports/<tenant_id>/<id>.json`. Checkpoint objects, when the stream handler runs, are `checkpoints/<tenant_id>/<checkpoint_id>.json`. Offline verification code is `src/audit/verifier.py`; it is not wired to an API route.
-
-`examples/github-actions.yaml` fetches a GitHub OIDC token and POSTs it to `$ASSUMEBOUND_API_URL/assume-role`. The handler path is `/v1/credentials`, so that example URL does not match the API.
+- The **AWS Configuration** card says `Loading configuration...` when there is no tenant row. No button on the dashboard creates one. `PUT /api/dashboard/tenant` accepts `aws_account_id`, `role_arn`, and `identity_issuers`. The page never calls it. Field list: [docs/TECHNICAL.md](docs/TECHNICAL.md).
+- The dashboard has no switch for approval. The broker asks only when the tenant row has `require_approval` set. [docs/TECHNICAL.md](docs/TECHNICAL.md).
+- **🚀 Launch Stack in AWS** opens CloudFormation with `https://assumebound-templates.s3.amazonaws.com/customer-onboarding.yaml`. This repository does not publish that file. The template in the repo is [examples/customer-onboarding.yaml](examples/customer-onboarding.yaml).
+- The yellow API key is for the dashboard only. `cli/assumebound` and `mcp/server.py` do not send it, and `POST /v1/credentials` does not check it.
+- `assume-role` prints `{"error": "Internal server error"}` after AWS accepts the role. The session is built with identity type `unknown`, that value is rejected, and nothing is stored. The success body the handler builds is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
+- `call` prints `{"error": "Session has no credentials"}` when a brokered session has no keys. `assume-role` does not store keys for that mode. [docs/TECHNICAL.md](docs/TECHNICAL.md).
+- A second `assume-role` with `--approval-token` prints `{"error": "Request hash mismatch"}`. The hash stored on the request and the hash checked on the retry differ. [docs/TECHNICAL.md](docs/TECHNICAL.md).
+- There is no password-reset page and no **Forgot password** link. `POST /api/auth/request-reset` and `POST /api/auth/reset-password` exist. The request route always answers success.
+- Signing up again with the same email shows a red box: `Email already registered`. A wrong login shows a red box: `Invalid credentials`.
+- `/demo` has two buttons, **❌ Without AssumeBound** and **✅ With AssumeBound**. It does not call the API. The home page has no link to it.
+- [examples/github-actions.yaml](examples/github-actions.yaml) posts to `/assume-role`. The live path is `/v1/credentials`.
 
 ## Results and technical docs
 
