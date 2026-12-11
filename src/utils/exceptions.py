@@ -31,11 +31,6 @@ class SessionNotFoundError(AssumeBoundError):
     pass
 
 
-class QuotaExceededError(AssumeBoundError):
-    """Quota exceeded."""
-    pass
-
-
 class ApprovalRequiredError(AssumeBoundError):
     """Approval required."""
     pass

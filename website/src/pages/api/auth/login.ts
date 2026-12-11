@@ -49,7 +49,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         customer_id: customer.customer_id,
         email: customer.email,
         name: customer.name,
-        subscription_tier: customer.subscription_tier,
       },
     });
   } catch (error: any) {

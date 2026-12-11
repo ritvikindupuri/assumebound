@@ -270,32 +270,6 @@ valid = verifier.verify_checkpoint(checkpoint, public_key)
 print(valid)  # True
 ```
 
-## Quotas
-
-Per-tenant monthly limits prevent abuse:
-
-```json
-{
-  "tenant_id": "customer-name",
-  "period": "2024-01",
-  "call_count": 150,
-  "limit": 1000
-}
-```
-
-Counter incremented on:
-- AssumeRole calls
-- Brokered API calls
-
-**Not counted:**
-- Health checks
-- Quota checks
-- Approval responses
-
-**Enforcement:**
-- Checked before AssumeRole
-- Resets monthly (YYYY-MM)
-
 ## Rate Limiting
 
 Per-tenant rate limits:
@@ -315,7 +289,6 @@ AssumeBound fails closed on errors:
 - OIDC verification fails → 401 Unauthorized
 - Policy compilation fails → 400 Bad Request
 - AssumeRole fails → 403 Forbidden
-- Quota exceeded → 429 Too Many Requests
 - Approval required → 200 with `status: approval_required`
 
 **Never returns partial credentials or allows unauthorized access.**
@@ -325,7 +298,6 @@ AssumeBound fails closed on errors:
 Each tenant has:
 - Unique external ID (32+ bytes)
 - Separate role in customer account
-- Isolated quota counters
 - Separate audit log chain
 
 Cross-tenant access impossible:
@@ -339,13 +311,11 @@ Cross-tenant access impossible:
 
 - AssumeRole success/failure rate
 - Brokered call latency
-- Quota usage
 - Approval request rate
 
 ### CloudWatch Alarms
 
 - AssumeRole failure rate > 10%
-- Quota > 90% of limit
 - Approval request spike
 
 ### CloudTrail
@@ -411,10 +381,9 @@ All STS AssumeRole calls logged:
 1. **Enable brokered mode**: Default, most secure
 2. **Require approvals**: For production accounts
 3. **Short TTLs**: 15-30 minutes for agents
-4. **Monitor quotas**: Alert at 80%
-5. **Review audit logs**: Weekly exports
-6. **Verify chains**: Monthly offline verification
-7. **Rotate external IDs**: Every 90 days
-8. **Register K8s issuers**: One per cluster
-9. **Restrict Slack webhooks**: Private channels
-10. **Enable CloudTrail**: Track all AssumeRole
+4. **Review audit logs**: Weekly exports
+5. **Verify chains**: Monthly offline verification
+6. **Rotate external IDs**: Every 90 days
+7. **Register K8s issuers**: One per cluster
+8. **Restrict Slack webhooks**: Private channels
+9. **Enable CloudTrail**: Track all AssumeRole

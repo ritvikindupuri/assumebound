@@ -220,8 +220,6 @@ def test_tenant_config_isolated():
             'aws_account_id': '111111111111',
             'role_arn': 'arn:aws:iam::111111111111:role/assumebound-tenant-a',
             'external_id': 'external-a',
-            'max_agents': 3,
-            'max_operations_per_month': 10000,
         })
         
         table.put_item(Item={
@@ -229,8 +227,6 @@ def test_tenant_config_isolated():
             'aws_account_id': '222222222222',
             'role_arn': 'arn:aws:iam::222222222222:role/assumebound-tenant-b',
             'external_id': 'external-b',
-            'max_agents': 25,
-            'max_operations_per_month': 1000000,
         })
         
         # Get tenant A config
@@ -238,7 +234,7 @@ def test_tenant_config_isolated():
         config_a = response['Item']
         
         assert config_a['aws_account_id'] == '111111111111'
-        assert config_a['max_agents'] == 3
+        assert config_a['role_arn'] == 'arn:aws:iam::111111111111:role/assumebound-tenant-a'
         
         # Tenant A cannot see tenant B's config without explicit query
         response_b = table.get_item(Key={'tenant_id': 'tenant-b'})

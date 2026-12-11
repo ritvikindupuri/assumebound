@@ -40,7 +40,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       password_hash,
       name,
       created_at: new Date().toISOString(),
-      subscription_tier: 'free',
     });
     
     // Create session with httpOnly cookie
@@ -57,7 +56,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         customer_id,
         email,
         name,
-        subscription_tier: 'free',
       },
     });
   } catch (error: any) {

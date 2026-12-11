@@ -15,11 +15,10 @@ from auth import IdentityVerifier
 from broker import CredentialBroker
 from audit import AuditLogger
 from approvals import ApprovalManager
-from quota import QuotaManager
 from utils.config import config
 from utils.exceptions import (
     AssumeBoundError, AuthenticationError, AuthorizationError,
-    TenantNotFoundError, ApprovalRequiredError, QuotaExceededError
+    TenantNotFoundError, ApprovalRequiredError
 )
 
 logger = Logger()
@@ -34,7 +33,6 @@ identity_verifier = IdentityVerifier()
 credential_broker = CredentialBroker()
 audit_logger = AuditLogger()
 approval_manager = ApprovalManager()
-quota_manager = QuotaManager()
 
 
 @app.post("/v1/credentials")
@@ -46,22 +44,6 @@ def create_credentials():
         request = AssumeRoleRequest(**body)
         
         tenant = get_tenant(request.tenant_id)
-        
-        # Check tier limits
-        active_sessions = get_active_session_count(tenant.tenant_id)
-        if active_sessions >= tenant.metadata.get('max_agents', 3):
-            audit_logger.log_event(
-                tenant_id=tenant.tenant_id,
-                event_type='tier_limit_exceeded',
-                identity_type=IdentityType.GITHUB_ACTIONS,
-                source_identity='unknown',
-                action='assume_role',
-                result='rejected',
-                metadata={'reason': 'max_agents_exceeded', 'active': active_sessions, 'limit': tenant.metadata.get('max_agents', 3)},
-            )
-            return {'error': 'Tier limit exceeded: maximum concurrent agents reached'}, 429
-        
-        quota_manager.check_and_increment(tenant)
         
         identity_type = IdentityType(body.get('identity_type', 'github_actions'))
         metadata = body.get('metadata', {})
@@ -301,29 +283,6 @@ def health_check():
     return {'status': 'healthy', 'timestamp': datetime.utcnow().isoformat()}
 
 
-@app.get("/v1/quota/<tenant_id>")
-@tracer.capture_method
-def get_quota(tenant_id: str):
-    """Get quota usage for a tenant."""
-    try:
-        usage = quota_manager.get_usage(tenant_id)
-        
-        if not usage:
-            return {'error': 'Usage not found'}, 404
-        
-        return {
-            'tenant_id': usage.tenant_id,
-            'period': usage.period,
-            'call_count': usage.call_count,
-            'limit': usage.limit,
-            'remaining': max(0, usage.limit - usage.call_count),
-        }
-    
-    except Exception as e:
-        logger.exception("Quota check error")
-        return {'error': 'Internal server error'}, 500
-
-
 def get_tenant(tenant_id: str) -> Tenant:
     """Get tenant from DynamoDB."""
     try:
@@ -343,7 +302,6 @@ def get_tenant(tenant_id: str) -> Tenant:
             max_session_duration=item.get('max_session_duration', 3600),
             require_approval=item.get('require_approval', False),
             slack_webhook_url=item.get('slack_webhook_url'),
-            free_tier_limit=item.get('free_tier_limit', 1000),
             created_at=datetime.fromisoformat(item['created_at']),
             updated_at=datetime.fromisoformat(item['updated_at']),
             metadata=json.loads(item.get('metadata', '{}')),
@@ -401,25 +359,6 @@ def get_session(session_id: str):
         )
     except Exception:
         return None
-
-
-def get_active_session_count(tenant_id: str) -> int:
-    """Count active sessions for a tenant."""
-    try:
-        now = datetime.utcnow()
-        response = sessions_table.query(
-            IndexName='tenant-index',
-            KeyConditionExpression='tenant_id = :tid',
-            FilterExpression='expires_at > :now',
-            ExpressionAttributeValues={
-                ':tid': tenant_id,
-                ':now': now.isoformat(),
-            },
-            Select='COUNT',
-        )
-        return response['Count']
-    except Exception:
-        return 0
 
 
 @logger.inject_lambda_context

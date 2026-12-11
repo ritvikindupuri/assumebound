@@ -10,7 +10,6 @@ class Config:
     SESSIONS_TABLE: str = os.environ.get('SESSIONS_TABLE', 'assumebound-sessions')
     AUDIT_LOG_TABLE: str = os.environ.get('AUDIT_LOG_TABLE', 'assumebound-audit-log')
     APPROVALS_TABLE: str = os.environ.get('APPROVALS_TABLE', 'assumebound-approvals')
-    QUOTAS_TABLE: str = os.environ.get('QUOTAS_TABLE', 'assumebound-quotas')
     AUDIT_BUCKET: str = os.environ.get('AUDIT_BUCKET', '')
     KMS_KEY_ID: str = os.environ.get('KMS_KEY_ID', '')
     LOG_LEVEL: str = os.environ.get('LOG_LEVEL', 'INFO')

@@ -39,7 +39,6 @@ class Tenant(BaseModel):
     max_session_duration: int = Field(default=3600, ge=900, le=43200)
     require_approval: bool = False
     slack_webhook_url: Optional[str] = None
-    free_tier_limit: int = 1000
     created_at: datetime
     updated_at: datetime
     metadata: Dict[str, Any] = Field(default_factory=dict)
@@ -192,16 +191,3 @@ class ApprovalRequest(BaseModel):
             datetime: lambda v: v.isoformat()
         }
 
-
-class QuotaUsage(BaseModel):
-    """Quota usage tracking."""
-    tenant_id: str
-    period: str
-    call_count: int
-    last_reset: datetime
-    limit: int
-    
-    class Config:
-        json_encoders = {
-            datetime: lambda v: v.isoformat()
-        }

@@ -51,33 +51,6 @@ export default function Dashboard() {
     `https://console.aws.amazon.com/cloudformation/home#/stacks/create/review?templateURL=https://assumebound-templates.s3.amazonaws.com/customer-onboarding.yaml&param_ExternalId=${tenant.external_id}` 
     : '';
 
-  const handleUpgrade = async () => {
-    const token = localStorage.getItem('token');
-    const res = await fetch('/api/billing/checkout', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tier: 'team' }),
-    });
-    
-    if (res.ok) {
-      const data = await res.json();
-      window.location.href = data.url;
-    }
-  };
-
-  const handleManageBilling = async () => {
-    const token = localStorage.getItem('token');
-    const res = await fetch('/api/billing/portal', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    
-    if (res.ok) {
-      const data = await res.json();
-      window.location.href = data.url;
-    }
-  };
-
   if (loading) {
     return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
   }
@@ -94,9 +67,6 @@ export default function Dashboard() {
               <h1 className="text-2xl font-bold text-primary-600">AssumeBound Dashboard</h1>
               <div className="flex items-center gap-4">
                 <span className="text-sm text-gray-600">{customer?.email}</span>
-                <span className="px-3 py-1 bg-primary-100 text-primary-800 rounded-full text-sm font-semibold">
-                  {customer?.subscription_tier || 'free'}
-                </span>
                 <button onClick={logout} className="text-sm text-gray-600 hover:text-gray-900">
                   Logout
                 </button>
@@ -106,29 +76,6 @@ export default function Dashboard() {
         </nav>
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-          {/* Billing */}
-          <div className="card">
-            <h2 className="text-xl font-bold mb-4">Subscription</h2>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-gray-600">Current Plan: <span className="font-semibold capitalize">{customer?.subscription_tier || 'free'}</span></p>
-                {tenant && (
-                  <p className="text-sm text-gray-500 mt-1">
-                    {tenant.max_agents} agents • {tenant.max_operations_per_month.toLocaleString()} ops/month
-                  </p>
-                )}
-              </div>
-              <div className="flex gap-2">
-                {customer?.subscription_tier === 'free' && (
-                  <button onClick={handleUpgrade} className="btn-primary">Upgrade to Team</button>
-                )}
-                {customer?.subscription_tier !== 'free' && (
-                  <button onClick={handleManageBilling} className="btn-secondary">Manage Billing</button>
-                )}
-              </div>
-            </div>
-          </div>
-
           {/* AWS Configuration */}
           <div className="card">
             <h2 className="text-xl font-bold mb-4">AWS Configuration</h2>

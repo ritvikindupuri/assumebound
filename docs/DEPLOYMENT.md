@@ -193,7 +193,6 @@ aws dynamodb put-item \
     ]},
     "max_session_duration": {"N": "3600"},
     "require_approval": {"BOOL": false},
-    "free_tier_limit": {"N": "1000"},
     "created_at": {"S": "'$(date -u +%Y-%m-%dT%H:%M:%S)'"},
     "updated_at": {"S": "'$(date -u +%Y-%m-%dT%H:%M:%S)'"},
     "metadata": {"S": "{}"}
