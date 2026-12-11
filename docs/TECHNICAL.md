@@ -19,10 +19,11 @@ Request body (Pydantic `AssumeRoleRequest`, plus fields the handler reads itself
 | `tenant_id` | yes | DynamoDB key in `assumebound-tenants` |
 | `identity_token` | yes | Verified by `IdentityVerifier` |
 | `policy_request` | yes | See session policy below |
-| `source_identity` | no | If omitted, taken from verified claims |
 | `approval_token` | no | Required when the tenant has `require_approval` and the caller is retrying |
-| `identity_type` | no | Default `github_actions`. One of `github_actions`, `kubernetes`, `sandbox_jwt`, `laptop_agent` |
+| `identity_type` | yes | One of `github_actions`, `kubernetes`, `sandbox_jwt`, `laptop_agent`. The CLI flag defaults to `github_actions` |
 | `metadata` | no | Passed to identity verification. Kubernetes needs `issuer_url`. Sandbox JWTs need `parent_session_id` |
+
+The handler derives the source identity from the verified claims. A `source_identity` value in the body is not used.
 
 `policy_request`:
 
@@ -40,16 +41,17 @@ Compiled policy size must be at most 2048 bytes (`Config.MAX_POLICY_SIZE`). A wi
 Handler order:
 
 1. Load the tenant. Missing tenant raises `TenantNotFoundError`, returned as HTTP 404.
-2. Verify the identity token.
-3. If `require_approval` is true and no `approval_token` was sent, store a pending approval (5 minutes, `Config.MAX_APPROVAL_AGE`) and, when `slack_webhook_url` is set, POST a Slack message. Response:
+2. Verify the identity token. The identity type must be one of the four values and must be in `tenant.allowed_identity_types`.
+3. Reject the request with HTTP 429 when the number of unexpired sessions is at least `metadata.max_agents` (default 3). The body is `{"error": "Tier limit exceeded: maximum concurrent agents reached"}`.
+4. If `require_approval` is true and no `approval_token` was sent, store a pending approval (5 minutes, `Config.MAX_APPROVAL_AGE`) and, when `slack_webhook_url` is set, POST a Slack message. Response:
 
 ```json
 {"status": "approval_required", "approval_id": "<token>", "expires_at": "<iso8601>"}
 ```
 
-4. If `approval_token` is set, `check_approval` requires status `approved`, an unexpired row, and a `request_hash` equal to the compiled policy hash. A match marks the approval `used`.
-5. `CredentialBroker.assume_role` calls STS `AssumeRole` with `ExternalId`, the compiled session policy, tags `AssumeBound`, `TenantId`, `SessionId`, and a `SourceIdentity` sanitized to the STS charset and truncated to 64 characters. Duration is clamped to 900–43200 seconds and to `tenant.max_session_duration`.
-6. STS credentials are stored on the session for both modes. The HTTP response includes them only when `tenant.credential_mode` is `mint_credentials`.
+5. If `approval_token` is set, `check_approval` requires status `approved`, an unexpired row, and a `request_hash` equal to the compiled policy hash. A match marks the approval `used`.
+6. `CredentialBroker.assume_role` calls STS `AssumeRole` with `ExternalId`, the compiled session policy, tags `AssumeBound`, `TenantId`, `SessionId`, and a `SourceIdentity` sanitized to the STS charset and truncated to 64 characters. Duration is clamped to 900–43200 seconds and to `tenant.max_session_duration`.
+7. STS credentials are stored on the session for both modes. The HTTP response includes them only when `tenant.credential_mode` is `mint_credentials`.
 
 Success body:
 
@@ -99,7 +101,7 @@ Query parameters `tenant_id`, `start_date`, `end_date` (`datetime.fromisoformat`
 
 ### Errors
 
-`AssumeBoundError` subclasses become HTTP 400 `{"error": "<message>"}`. Unhandled exceptions become HTTP 500 `{"error": "Internal server error"}`.
+`AuthenticationError` is HTTP 401, `AuthorizationError` is HTTP 403, and `TenantNotFoundError` is HTTP 404. Other `AssumeBoundError` subclasses, including `ApprovalInvalidError`, are HTTP 400. Each of those bodies is `{"error": "<message>"}`. Unhandled exceptions become HTTP 500 `{"error": "Internal server error"}`. The concurrent-session check returns HTTP 429 before that mapping.
 
 `Config.RATE_LIMIT_MAX_REQUESTS` (100) and `RATE_LIMIT_WINDOW` (60) exist, and `template.yaml` creates `assumebound-rate-limits`. `src/api.py` never reads them. `RateLimitError` is defined and not raised by the handler.
 
@@ -117,16 +119,17 @@ DynamoDB tables in `template.yaml`. All use on-demand capacity (`PAY_PER_REQUEST
 | `assumebound-api-keys` | `api_key_id` | GSI `customer-index` |
 | `assumebound-rate-limits` | `limit_key` | TTL `ttl` |
 | `assumebound-verification-tokens` | `token` | GSI `email-index`. TTL `ttl` |
+| `assumebound-laptop-exchanges` | `state_token` | TTL `ttl`. Laptop login state |
 
-The Lambda environment sets `TENANTS_TABLE`, `SESSIONS_TABLE`, `AUDIT_LOG_TABLE`, `AUDIT_BUCKET`, `KMS_KEY_ID`, `POWERTOOLS_SERVICE_NAME=assumebound`, `LOG_LEVEL=INFO`. `APPROVALS_TABLE` defaults in code to `assumebound-approvals`.
+The Lambda environment sets `TENANTS_TABLE`, `SESSIONS_TABLE`, `AUDIT_LOG_TABLE`, `AUDIT_BUCKET`, `APPROVALS_TABLE`, `LAPTOP_EXCHANGES_TABLE`, `KMS_KEY_ID` (RSA signing key), `S3_KMS_KEY_ID` (symmetric key for the audit bucket), `LAPTOP_SIGNING_KEY`, `POWERTOOLS_SERVICE_NAME=assumebound`, and `LOG_LEVEL=INFO`.
 
-S3 bucket `assumebound-audit-<account id>`: KMS default encryption, public access blocked, versioning on, object expiration 2555 days, noncurrent versions expire after 30 days.
+S3 bucket `assumebound-audit-<account id>`: SSE-KMS with the symmetric key, public access blocked, versioning on, object expiration 2555 days, noncurrent versions expire after 30 days.
 
-KMS key alias `alias/assumebound-audit`. The Lambda role may `kms:Sign`, `kms:Verify`, `kms:DescribeKey`, `kms:GetPublicKey`, and `sts:AssumeRole` on `*`.
+The signing key is RSA_2048 with usage `SIGN_VERIFY`. The Lambda role may `kms:Sign`, `kms:Verify`, `kms:DescribeKey`, `kms:GetPublicKey`, and `sts:AssumeRole` on `*`.
 
-Tenant fields used by `get_tenant`: `tenant_id`, `name`, `role_arn`, `external_id`, `credential_mode` (default `brokered_call`), `allowed_identity_types` (default `["github_actions"]`), `max_session_duration` (default 3600), `require_approval` (default false), `slack_webhook_url`, `created_at`, `updated_at`, `metadata` (JSON string, default `{}`).
+Tenant fields used by `get_tenant`: `tenant_id`, `name`, `role_arn`, `external_id`, `credential_mode` (default `brokered_call`), `allowed_identity_types` (default `["github_actions"]`), `approvers` (default `[]`), `oidc_issuers` (also read from `identity_issuers`), `max_session_duration` (default 3600), `require_approval` (default false), `slack_webhook_url`, `created_at`, `updated_at`, `metadata` (JSON string, default `{}`).
 
-`allowed_identity_types` is loaded and not checked against the request's `identity_type` in `create_credentials`.
+`create_credentials` rejects an `identity_type` that is not in `allowed_identity_types`. `metadata.max_agents` defaults to 3 and caps concurrent unexpired sessions.
 
 ## Security model
 
@@ -141,7 +144,7 @@ Tenant fields used by `get_tenant`: `tenant_id`, `name`, `role_arn`, `external_i
 | `sandbox_jwt` | JWT tied to `metadata.parent_session_id` | `sandbox:<parent_session_id>:<sandbox_id>` |
 | `laptop_agent` | Token from `LaptopAuthenticator` | `laptop_agent:<github_username>` |
 
-`LaptopAuthenticator.TOKEN_TTL` is 300 seconds. The GitHub login helper builds `https://api.github.com/login/oauth/authorize` and keeps exchange state in process memory.
+`LaptopAuthenticator.TOKEN_TTL` is 300 seconds. `POST /v1/auth/laptop/start` stores the exchange state in `assumebound-laptop-exchanges` and returns `state_token` plus `https://api.github.com/login/oauth/authorize`. `POST /v1/auth/laptop/exchange` turns a GitHub access token into a `laptop_agent` identity token. The signing key is the `LAPTOP_SIGNING_KEY` environment variable.
 
 OIDC discovery is implemented in `src/auth/oidc.py` (SSRF checks live there). This document does not restate behavior that file was not executed to demonstrate.
 
@@ -153,7 +156,7 @@ Customer trust is the role in `examples/customer-onboarding.yaml`: principal `ar
 
 ### Approvals
 
-`approval_id` is `token_urlsafe(32)`. Status moves `pending` → `approved` or `denied`. `check_approval` hashes the policy summary and compares it to `request_hash`. Expiry is 300 seconds. Slack delivery is a webhook POST (`src/approvals/approval_manager.py`) with tenant name, a truncated session id, action count, resource count, approval id, and request hash. Failures are swallowed. There are no Slack interactive buttons in that payload.
+`approval_id` is `token_urlsafe(32)`. Status moves `pending` → `approved` or `denied`. The stored `request_hash` is the compiled policy hash, and `check_approval` compares that same value. A different policy is `Request hash mismatch`. Expiry is 300 seconds. Approve and deny verify `identity_token` and `identity_type`. The resulting identity must be on `tenant.approvers` and must not be `requested_by`. Slack delivery is a webhook POST (`src/approvals/approval_manager.py`) with tenant name, a truncated session id, action count, resource count, approval id, and request hash. Failures are swallowed. There are no Slack interactive buttons in that payload.
 
 ## Audit chain
 
