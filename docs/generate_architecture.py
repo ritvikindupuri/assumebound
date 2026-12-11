@@ -157,10 +157,6 @@ def main():
   dpi=130;
   bgcolor="white";
   fontname="DejaVu Sans";
-  label="AssumeBound Architecture";
-  labelloc="t";
-  fontsize=28;
-  fontcolor="#0f172a";
   node [shape=plain, fontname="DejaVu Sans"];
 
 {box("site", "Website", v, "#f5f3ff", "#c4b5fd", website)}
