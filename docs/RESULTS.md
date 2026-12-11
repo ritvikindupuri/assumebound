@@ -13,14 +13,14 @@ Dependencies installed first: `pytest`, `pytest-cov`, `pytest-mock`, `moto` (Dyn
 ## Summary
 
 ```
-======================= 38 passed, 63 warnings in 3.34s ========================
+======================= 26 passed, 49 warnings in 2.77s ========================
 ```
 
-38 tests collected. 38 passed. 0 failed. Coverage of `src` was **52%** (1166 statements, 558 missed). HTML coverage was written to `htmlcov/` (gitignored).
+26 tests collected. 26 passed. 0 failed. Coverage of `src` was **40%** (1073 statements, 641 missed). HTML coverage was written to `htmlcov/` (gitignored).
 
 Warnings are `DeprecationWarning` for `datetime.utcnow()` in `src/` and the integration fixtures, plus Pydantic v1-style validator deprecations in `src/models.py`.
 
-The four `tests/unit/test_billing.py` cases that patch `src.api` now run. They used to fail while the patch was resolving `src.api`: `src/` was a namespace package (no `__init__.py`), and importing `src.api` calls `boto3.resource("dynamodb")` at module scope. With no region set, that raises `NoRegionError`, and `unittest.mock` then reports `AttributeError: module 'src' has no attribute 'api'` when the submodule import does not bind. `src/__init__.py` makes `src` a regular package, and `tests/conftest.py` sets `AWS_DEFAULT_REGION` before collection so the import succeeds.
+The unit file that covered payment webhooks and usage caps was deleted, and the integration test that counted monthly calls was removed, because those caps are gone. Nothing in the remaining suite imports `src.api`, so that module is 0% in this run. `src/__init__.py` is still present, and `tests/conftest.py` still sets `AWS_DEFAULT_REGION` before collection so a later test that imports `src.api` does not fail on a missing region.
 
 ## Passed tests
 
@@ -28,22 +28,7 @@ The four `tests/unit/test_billing.py` cases that patch `src.api` now run. They u
 
 - `test_assume_role_flow`
 - `test_audit_log_chain`
-- `test_quota_enforcement`
 - `test_approval_flow`
-
-**Billing** (`tests/unit/test_billing.py`), 11/11 passed:
-
-- `test_stripe_webhook_subscription_created`
-- `test_stripe_webhook_subscription_updated`
-- `test_stripe_webhook_subscription_deleted`
-- `test_tier_limit_enforcement_free`
-- `test_tier_limit_enforcement_team`
-- `test_tier_config_free`
-- `test_tier_config_team`
-- `test_tier_upgrade_flow`
-- `test_tier_downgrade_flow`
-- `test_assume_role_respects_tier_limit`
-- `test_assume_role_allows_under_tier_limit`
 
 **Crypto** (`tests/unit/test_crypto.py`), 9/9 passed:
 
@@ -83,37 +68,35 @@ The four `tests/unit/test_billing.py` cases that patch `src.api` now run. They u
 Name                                Stmts   Miss  Cover
 -----------------------------------------------------------------
 src/__init__.py                         0      0   100%
-src/api.py                            180    123    32%
+src/api.py                            155    155     0%
 src/approvals/__init__.py               2      0   100%
 src/approvals/approval_manager.py      97     40    59%
 src/audit/__init__.py                   3      0   100%
 src/audit/audit_log.py                120     52    57%
 src/audit/verifier.py                  38     29    24%
 src/audit_checkpoint.py                38     38     0%
-src/auth/__init__.py                    5      0   100%
-src/auth/identity.py                   46     33    28%
-src/auth/laptop.py                     55     38    31%
-src/auth/oidc.py                      120    101    16%
-src/auth/sandbox.py                    35     25    29%
+src/auth/__init__.py                    5      5     0%
+src/auth/identity.py                   46     46     0%
+src/auth/laptop.py                     55     55     0%
+src/auth/oidc.py                      120    120     0%
+src/auth/sandbox.py                    35     35     0%
 src/broker/__init__.py                  3      0   100%
 src/broker/credential_broker.py        56     30    46%
 src/broker/policy_compiler.py          86     29    66%
-src/models.py                         140      3    98%
-src/quota/__init__.py                   2      0   100%
-src/quota/quota_manager.py             54     13    76%
+src/models.py                         131      3    98%
 src/utils/__init__.py                   4      0   100%
-src/utils/config.py                    26      4    85%
+src/utils/config.py                    25      4    84%
 src/utils/crypto.py                    32      0   100%
-src/utils/exceptions.py                24      0   100%
+src/utils/exceptions.py                22      0   100%
 -----------------------------------------------------------------
-TOTAL                                1166    558    52%
+TOTAL                                1073    641    40%
 ```
 
-`src/utils/crypto.py` is fully covered. `src/audit_checkpoint.py` is still untested by this run. `src/api.py` is at 32% because the billing tests now import it and call `get_active_session_count`.
+`src/utils/crypto.py` is fully covered. `src/api.py` and `src/audit_checkpoint.py` are untested by this run.
 
 ## Secret scan
 
-`SECRET_SCAN_REPORT.md` (dated 2026-12-05) records a manual pattern scan of the repo. Its conclusion is **SAFE TO MAKE PUBLIC**: no real AWS credentials, Stripe live keys, GitHub tokens, Slack tokens, private keys, or committed `.env` files. The only access-key-shaped strings it calls out are the AWS documentation example `AKIAIOSFODNN7EXAMPLE` on the marketing and `/demo` pages.
+`SECRET_SCAN_REPORT.md` (dated 2026-12-05) records a manual pattern scan of the repo. Its conclusion is **SAFE TO MAKE PUBLIC**: no real AWS credentials, payment-provider live keys, GitHub tokens, Slack tokens, private keys, or committed `.env` files. The only access-key-shaped strings it calls out are the AWS documentation example `AKIAIOSFODNN7EXAMPLE` on the marketing and `/demo` pages.
 
 This test run did not repeat that scan.
 

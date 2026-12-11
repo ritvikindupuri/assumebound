@@ -39,15 +39,12 @@ export default function Home() {
             </p>
             <div className="flex justify-center gap-4">
               <Link href="/signup" className="btn-primary text-lg">
-                Start Free
+                Get started
               </Link>
               <a href="#how-it-works" className="btn-secondary text-lg">
                 Learn More
               </a>
             </div>
-            <p className="text-sm text-gray-500 mt-4">
-              Free tier: 3 agents, 10k operations/month. No credit card required.
-            </p>
           </div>
         </section>
 
@@ -218,110 +215,15 @@ session_id: "7b3c9f..."
           </div>
         </section>
 
-        {/* Pricing */}
-        <section id="pricing" className="py-16">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <h2 className="text-3xl font-bold text-center mb-12">Simple, Predictable Pricing</h2>
-            <div className="grid md:grid-cols-3 gap-8">
-              <div className="card hover:shadow-lg transition-shadow">
-                <h3 className="text-2xl font-bold mb-2">Free</h3>
-                <div className="text-4xl font-bold text-primary-600 mb-6">$0<span className="text-lg text-gray-600">/mo</span></div>
-                <ul className="space-y-3 mb-8">
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>3 concurrent agents</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>10,000 operations/month</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>Brokered-call mode</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>Hash-chained audit log</span>
-                  </li>
-                </ul>
-                <Link href="/signup" className="btn-secondary w-full text-center block">
-                  Get Started
-                </Link>
-              </div>
-              <div className="card hover:shadow-lg transition-shadow border-2 border-primary-600 relative">
-                <div className="absolute -top-4 left-1/2 -translate-x-1/2 bg-primary-600 text-white px-4 py-1 rounded-full text-sm font-semibold">
-                  Most Popular
-                </div>
-                <h3 className="text-2xl font-bold mb-2">Team</h3>
-                <div className="text-4xl font-bold text-primary-600 mb-6">$49<span className="text-lg text-gray-600">/mo</span></div>
-                <ul className="space-y-3 mb-8">
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>25 concurrent agents</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>1,000,000 operations/month</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>Both brokered & mint modes</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>Approval workflows</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>Priority support</span>
-                  </li>
-                </ul>
-                <Link href="/signup" className="btn-primary w-full text-center block">
-                  Start Free Trial
-                </Link>
-              </div>
-              <div className="card hover:shadow-lg transition-shadow">
-                <h3 className="text-2xl font-bold mb-2">Enterprise</h3>
-                <div className="text-4xl font-bold text-gray-900 mb-6">Custom</div>
-                <ul className="space-y-3 mb-8">
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>Unlimited agents</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>Unlimited operations</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>SSO & SAML</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>Dedicated support</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-green-600">✓</span>
-                    <span>Custom SLA</span>
-                  </li>
-                </ul>
-                <a href="mailto:sales@assumebound.com" className="btn-secondary w-full text-center block">
-                  Contact Sales
-                </a>
-              </div>
-            </div>
-          </div>
-        </section>
-
         {/* CTA */}
         <section className="bg-primary-600 text-white py-16">
           <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
             <h2 className="text-3xl font-bold mb-4">Ready to Secure Your AI Agents?</h2>
             <p className="text-xl mb-8 text-primary-100">
-              Start with our free tier. No credit card required. Deploy in minutes.
+              Open source. Run the broker in your own AWS account.
             </p>
             <Link href="/signup" className="inline-block bg-white text-primary-600 px-8 py-4 rounded-lg font-semibold text-lg hover:bg-gray-100 transition-colors">
-              Get Started Free →
+              Create an account →
             </Link>
           </div>
         </section>

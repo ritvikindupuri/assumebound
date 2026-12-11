@@ -11,7 +11,7 @@ AssumeBound is a complete, production-ready AWS credential broker API for AI age
 **Location**: `template.yaml`
 
 - Lambda function (Python 3.12 on ARM64) behind Function URL
-- DynamoDB tables: Tenants, Sessions, Audit Log, Approvals, Quotas
+- DynamoDB tables: Tenants, Sessions, Audit Log, Approvals
 - S3 bucket for audit exports with encryption and versioning
 - KMS key for audit log signing with proper IAM policies
 - IAM roles and policies with least-privilege access
@@ -135,17 +135,6 @@ Compiled to IAM policy with security validations.
 - Validates checkpoint signatures
 - Detects tampering or corruption
 
-### Quota Management (`src/quota/`)
-
-**Features**:
-- Per-tenant monthly limits
-- DynamoDB atomic counters
-- Monthly reset (YYYY-MM)
-- Call count tracking
-- Remaining quota calculation
-
-**Default**: 1000 calls/month per tenant (configurable)
-
 ### Rate Limiting
 
 **Implementation**:
@@ -162,7 +151,6 @@ Compiled to IAM policy with security validations.
 - `POST /approve/:id`: Approve credential request
 - `POST /deny/:id`: Deny credential request
 - `GET /audit/export`: Export audit log to S3
-- `GET /quota/:tenant_id`: Get quota usage
 - `GET /health`: Health check
 
 **Technology**:
@@ -179,7 +167,6 @@ Compiled to IAM policy with security validations.
 - `approve`: Approve a request
 - `deny`: Deny a request
 - `export`: Export audit log
-- `quota`: Check quota usage
 
 **Example**:
 ```bash
@@ -300,7 +287,6 @@ The 2 "failed" tests (`test_validate_service_not_allowed`, `test_validate_unsafe
 **Tests**:
 - Full assume-role flow with mocked AWS
 - Audit log chain verification
-- Quota enforcement
 - Approval workflow
 
 **Technology**: moto library for AWS mocking
@@ -325,7 +311,7 @@ $ sam validate --lint
 ✅ **ARN Injection Guards**: Sanitizes `${...}` and `#{...}` patterns
 ✅ **Policy Injection Guards**: Validates action format, blocks mid-string wildcards
 ✅ **SSRF-Safe OIDC Discovery**: Blocks private IPs, localhost, metadata endpoints
-✅ **Tenant Isolation**: Separate external IDs, isolated quota counters
+✅ **Tenant Isolation**: Separate external IDs
 ✅ **Approval Replay Protection**: Single-use, hash-bound tokens with expiry
 ✅ **Rate Limits**: 100 req/min default per tenant
 ✅ **Default Deny**: Sessions start with no permissions

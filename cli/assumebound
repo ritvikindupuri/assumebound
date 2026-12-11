@@ -118,15 +118,6 @@ class AssumeBoundClient:
         )
         response.raise_for_status()
         return response.json()
-    
-    def get_quota(self, tenant_id: str) -> Dict[str, Any]:
-        """Get quota usage."""
-        response = requests.get(
-            f'{self.api_url}/v1/quota/{tenant_id}',
-            timeout=30,
-        )
-        response.raise_for_status()
-        return response.json()
 
 
 def main():
@@ -163,9 +154,6 @@ def main():
     export_parser.add_argument('--tenant-id', required=True, help='Tenant ID')
     export_parser.add_argument('--start-date', required=True, help='Start date (ISO format)')
     export_parser.add_argument('--end-date', required=True, help='End date (ISO format)')
-    
-    quota_parser = subparsers.add_parser('quota', help='Get quota usage')
-    quota_parser.add_argument('--tenant-id', required=True, help='Tenant ID')
     
     args = parser.parse_args()
     
@@ -207,9 +195,6 @@ def main():
                 start_date=datetime.fromisoformat(args.start_date),
                 end_date=datetime.fromisoformat(args.end_date),
             )
-        
-        elif args.command == 'quota':
-            result = client.get_quota(args.tenant_id)
         
         else:
             print(f"Unknown command: {args.command}")

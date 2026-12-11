@@ -67,8 +67,7 @@ Added comprehensive patterns to prevent future commits:
    - `API_KEY_SECRET`
    - `CSRF_SECRET`
 2. Use Vercel OIDC (no AWS keys in environment)
-3. Enable Stripe webhook signing
-4. Use console email sender for dev, AWS SES for production
+3. Use console email sender for dev, AWS SES for production
 
 ## Conclusion
 

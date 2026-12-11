@@ -121,20 +121,6 @@ Resources:
       SSESpecification:
         SSEEnabled: true
 
-  QuotasTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      TableName: assumebound-quotas
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: tenant_id
-          AttributeType: S
-      KeySchema:
-        - AttributeName: tenant_id
-          KeyType: HASH
-      SSESpecification:
-        SSEEnabled: true
-
   CustomersTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -169,24 +155,6 @@ Resources:
           AttributeType: S
       KeySchema:
         - AttributeName: limit_key
-          KeyType: HASH
-      TimeToLiveSpecification:
-        AttributeName: ttl
-        Enabled: true
-      SSESpecification:
-        SSEEnabled: true
-
-  # Webhook Events Table (for idempotency)
-  WebhookEventsTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      TableName: assumebound-webhook-events
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: event_id
-          AttributeType: S
-      KeySchema:
-        - AttributeName: event_id
           KeyType: HASH
       TimeToLiveSpecification:
         AttributeName: ttl
@@ -355,7 +323,6 @@ Resources:
                   - !GetAtt SessionsTable.Arn
                   - !GetAtt AuditLogTable.Arn
                   - !GetAtt ApprovalsTable.Arn
-                  - !GetAtt QuotasTable.Arn
                   - !GetAtt CustomersTable.Arn
                   - !GetAtt ApiKeysTable.Arn
                   - !Sub ${SessionsTable.Arn}/index/*

@@ -33,7 +33,6 @@ TENANTS_TABLE=assumebound-tenants
 SESSIONS_TABLE=assumebound-sessions
 AUDIT_LOG_TABLE=assumebound-audit-log
 APPROVALS_TABLE=assumebound-approvals
-QUOTAS_TABLE=assumebound-quotas
 API_KEYS_TABLE=assumebound-api-keys
 CUSTOMERS_TABLE=assumebound-customers
 
@@ -85,13 +84,6 @@ JWT_SECRET=<generate-strong-random-string-32chars>
 API_KEY_SECRET=<generate-strong-random-string-32chars>
 CSRF_SECRET=<generate-strong-random-string-32chars>
 
-# Stripe
-STRIPE_SECRET_KEY=sk_live_xxx  # or sk_test_xxx for testing
-STRIPE_PUBLISHABLE_KEY=pk_live_xxx
-STRIPE_WEBHOOK_SECRET=whsec_xxx
-STRIPE_PRICE_ID_TEAM=price_xxx
-STRIPE_PRICE_ID_ENTERPRISE=price_xxx
-
 # AWS DynamoDB (same as API)
 AWS_REGION=us-east-1
 AWS_ACCESS_KEY_ID=<vercel-service-account-key>
@@ -100,7 +92,6 @@ CUSTOMERS_TABLE=assumebound-customers
 API_KEYS_TABLE=assumebound-api-keys
 TENANTS_TABLE=assumebound-tenants
 RATE_LIMIT_TABLE=assumebound-rate-limits
-WEBHOOK_EVENTS_TABLE=assumebound-webhook-events
 VERIFICATION_TOKENS_TABLE=assumebound-verification-tokens
 SESSIONS_TABLE=assumebound-sessions
 
@@ -144,20 +135,7 @@ vercel env add API_KEY_SECRET
 
 ---
 
-## 3. Configure Stripe Webhooks
-
-1. Go to Stripe Dashboard → Developers → Webhooks
-2. Add endpoint: `https://your-domain.vercel.app/api/webhooks/stripe`
-3. Select events:
-   - `checkout.session.completed`
-   - `customer.subscription.created`
-   - `customer.subscription.updated`
-   - `customer.subscription.deleted`
-4. Copy the webhook signing secret to `STRIPE_WEBHOOK_SECRET`
-
----
-
-## 4. Test the Deployment
+## 3. Test the Deployment
 
 ### API Health Check
 
@@ -184,7 +162,7 @@ Should return 401 (not authenticated) - this confirms the API is running.
 
 ---
 
-## 5. Post-Deployment
+## 4. Post-Deployment
 
 ### Set Up Monitoring
 
@@ -224,12 +202,6 @@ cd cli
 - In production, ensure NO default secret values remain
 - Check Vercel deployment logs
 
-### Stripe Webhooks Not Working
-
-- Verify webhook URL is correct and publicly accessible
-- Check webhook signing secret matches Vercel env var
-- Test with Stripe CLI: `stripe listen --forward-to localhost:3000/api/webhooks/stripe`
-
 ---
 
 ## Security Checklist
@@ -238,7 +210,6 @@ Before going live:
 
 - [ ] All secrets use strong random values (not defaults)
 - [ ] HTTPS enabled on website (Vercel handles this)
-- [ ] Stripe webhook secret configured
 - [ ] AWS credentials follow least privilege
 - [ ] KMS key policies restrict access
 - [ ] DynamoDB tables have encryption enabled
@@ -253,19 +224,13 @@ Before going live:
 
 ### AWS (API)
 
-- Lambda: ~$0.20/1M requests (free tier: 1M requests/month)
-- DynamoDB: ~$1.25/month (free tier: 25GB storage, 25 WCU/RCU)
-- S3: ~$0.023/GB (free tier: 5GB)
+- Lambda: ~$0.20/1M requests (AWS includes 1M requests/month)
+- DynamoDB: ~$1.25/month (AWS includes 25GB storage and 25 WCU/RCU)
+- S3: ~$0.023/GB (AWS includes 5GB)
 - KMS: $1/month per key
 - Data transfer: ~$0.09/GB
 
 **Estimated**: $5-20/month for small-medium usage
-
-### Vercel (Website)
-
-- Hobby: Free (personal projects)
-- Pro: $20/month per user
-- Team: $20/month per user + usage
 
 ---
 
@@ -274,7 +239,7 @@ Before going live:
 ### Horizontal Scaling
 
 - **Lambda**: Auto-scales to handle load
-- **DynamoDB**: On-demand pricing scales automatically
+- **DynamoDB**: On-demand capacity scales automatically
 - **Vercel**: Auto-scales with traffic
 
 ### Performance Optimization

@@ -87,6 +87,5 @@ Outputs:
         "credential_mode": "brokered_call",
         "allowed_identity_types": ["github_actions", "kubernetes"],
         "max_session_duration": 3600,
-        "require_approval": false,
-        "free_tier_limit": 1000
+        "require_approval": false
       }

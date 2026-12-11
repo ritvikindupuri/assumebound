@@ -34,8 +34,6 @@ async function handler(req: AuthenticatedRequest, res: NextApiResponse) {
           aws_account_id: aws_account_id || '',
           role_arn: role_arn || '',
           identity_issuers: identity_issuers || [],
-          max_agents: 3,
-          max_operations_per_month: 10000,
         });
         
         tenant = await getTenantConfig(tenant_id);

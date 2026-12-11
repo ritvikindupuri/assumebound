@@ -1,6 +1,6 @@
 # AssumeBound technical reference
 
-What the code in this repository actually implements. Routes, fields, and limits below are taken from `src/api.py`, `src/models.py`, `src/broker/`, `src/audit/`, `src/approvals/`, `src/auth/`, `src/quota/`, `template.yaml`, `cli/assumebound`, and `mcp/server.py`.
+What the code in this repository actually implements. Routes, fields, and limits below are taken from `src/api.py`, `src/models.py`, `src/broker/`, `src/audit/`, `src/approvals/`, `src/auth/`, `template.yaml`, `cli/assumebound`, and `mcp/server.py`.
 
 ## API
 
@@ -40,18 +40,16 @@ Compiled policy size must be at most 2048 bytes (`Config.MAX_POLICY_SIZE`). A wi
 Handler order:
 
 1. Load the tenant. Missing tenant raises `TenantNotFoundError`, returned as HTTP 400.
-2. Count sessions for the tenant (`tenant-index`, filter `expires_at > now`). If the count is greater than or equal to `metadata.max_agents` (default 3), return HTTP 429 `{error: "Tier limit exceeded: maximum concurrent agents reached"}` and write an audit event `tier_limit_exceeded`.
-3. `QuotaManager.check_and_increment`. Over the quota raises `QuotaExceededError` (HTTP 400). The limit stored on the quota row is `tenant.free_tier_limit` (default 1000), not `metadata.max_operations_per_month`.
-4. Verify the identity token.
-5. If `require_approval` is true and no `approval_token` was sent, store a pending approval (5 minutes, `Config.MAX_APPROVAL_AGE`) and, when `slack_webhook_url` is set, POST a Slack message. Response:
+2. Verify the identity token.
+3. If `require_approval` is true and no `approval_token` was sent, store a pending approval (5 minutes, `Config.MAX_APPROVAL_AGE`) and, when `slack_webhook_url` is set, POST a Slack message. Response:
 
 ```json
 {"status": "approval_required", "approval_id": "<token>", "expires_at": "<iso8601>"}
 ```
 
-6. If `approval_token` is set, `check_approval` requires status `approved`, an unexpired row, and `verify_hash(policy_summary, request_hash)`.
-7. `CredentialBroker.assume_role` calls STS `AssumeRole` with `ExternalId`, the compiled session policy, tags `AssumeBound`, `TenantId`, `SessionId`, and `SourceIdentity` truncated to 64 characters. Duration is `min(ttl, tenant.max_session_duration)`.
-8. Credentials are copied onto the session only when `tenant.credential_mode` is `mint_credentials`. They are omitted for `brokered_call`.
+4. If `approval_token` is set, `check_approval` requires status `approved`, an unexpired row, and `verify_hash(policy_summary, request_hash)`.
+5. `CredentialBroker.assume_role` calls STS `AssumeRole` with `ExternalId`, the compiled session policy, tags `AssumeBound`, `TenantId`, `SessionId`, and `SourceIdentity` truncated to 64 characters. Duration is `min(ttl, tenant.max_session_duration)`.
+6. Credentials are copied onto the session only when `tenant.credential_mode` is `mint_credentials`. They are omitted for `brokered_call`.
 
 Success body:
 
@@ -93,10 +91,6 @@ Query parameters `tenant_id`, `start_date`, `end_date` (`datetime.fromisoformat`
 {"export_path": "s3://...", "tenant_id": "...", "start_date": "...", "end_date": "..."}
 ```
 
-### `GET /v1/quota/<tenant_id>`
-
-Returns `tenant_id`, `period` (`YYYY-MM`), `call_count`, `limit`, `remaining` (`max(0, limit - call_count)`). No row is HTTP 404 `{"error": "Usage not found"}`.
-
 ### `GET /v1/health`
 
 ```json
@@ -105,13 +99,13 @@ Returns `tenant_id`, `period` (`YYYY-MM`), `call_count`, `limit`, `remaining` (`
 
 ### Errors
 
-`AssumeBoundError` subclasses become HTTP 400 `{"error": "<message>"}`. Unhandled exceptions become HTTP 500 `{"error": "Internal server error"}`. The tier-limit path is the 429 above.
+`AssumeBoundError` subclasses become HTTP 400 `{"error": "<message>"}`. Unhandled exceptions become HTTP 500 `{"error": "Internal server error"}`.
 
 `Config.RATE_LIMIT_MAX_REQUESTS` (100) and `RATE_LIMIT_WINDOW` (60) exist, and `template.yaml` creates `assumebound-rate-limits`. `src/api.py` never reads them. `RateLimitError` is defined and not raised by the handler.
 
 ## Data model
 
-DynamoDB tables in `template.yaml`. All use on-demand billing and SSE.
+DynamoDB tables in `template.yaml`. All use on-demand capacity (`PAY_PER_REQUEST`) and SSE.
 
 | Table | Partition key | Other |
 | --- | --- | --- |
@@ -119,20 +113,18 @@ DynamoDB tables in `template.yaml`. All use on-demand billing and SSE.
 | `assumebound-sessions` | `session_id` | GSIs `tenant-index` (`tenant_id`, `created_at`), `customer-index` (`customer_id`). TTL attribute `ttl` |
 | `assumebound-audit-log` | `log_id` | GSI `tenant-timestamp-index` (`tenant_id`, `timestamp`). Stream `NEW_IMAGE` |
 | `assumebound-approvals` | `approval_id` | TTL `ttl` |
-| `assumebound-quotas` | `tenant_id` | |
 | `assumebound-customers` | `customer_id` | GSI `email-index` |
 | `assumebound-api-keys` | `api_key_id` | GSI `customer-index` |
 | `assumebound-rate-limits` | `limit_key` | TTL `ttl` |
-| `assumebound-webhook-events` | `event_id` | TTL `ttl` |
 | `assumebound-verification-tokens` | `token` | GSI `email-index`. TTL `ttl` |
 
-The Lambda environment sets `TENANTS_TABLE`, `SESSIONS_TABLE`, `AUDIT_LOG_TABLE`, `AUDIT_BUCKET`, `KMS_KEY_ID`, `POWERTOOLS_SERVICE_NAME=assumebound`, `LOG_LEVEL=INFO`. `APPROVALS_TABLE` and `QUOTAS_TABLE` default in code to `assumebound-approvals` and `assumebound-quotas`.
+The Lambda environment sets `TENANTS_TABLE`, `SESSIONS_TABLE`, `AUDIT_LOG_TABLE`, `AUDIT_BUCKET`, `KMS_KEY_ID`, `POWERTOOLS_SERVICE_NAME=assumebound`, `LOG_LEVEL=INFO`. `APPROVALS_TABLE` defaults in code to `assumebound-approvals`.
 
 S3 bucket `assumebound-audit-<account id>`: KMS default encryption, public access blocked, versioning on, object expiration 2555 days, noncurrent versions expire after 30 days.
 
 KMS key alias `alias/assumebound-audit`. The Lambda role may `kms:Sign`, `kms:Verify`, `kms:DescribeKey`, `kms:GetPublicKey`, and `sts:AssumeRole` on `*`.
 
-Tenant fields used by `get_tenant`: `tenant_id`, `name`, `role_arn`, `external_id`, `credential_mode` (default `brokered_call`), `allowed_identity_types` (default `["github_actions"]`), `max_session_duration` (default 3600), `require_approval` (default false), `slack_webhook_url`, `free_tier_limit` (default 1000), `created_at`, `updated_at`, `metadata` (JSON string, default `{}`).
+Tenant fields used by `get_tenant`: `tenant_id`, `name`, `role_arn`, `external_id`, `credential_mode` (default `brokered_call`), `allowed_identity_types` (default `["github_actions"]`), `max_session_duration` (default 3600), `require_approval` (default false), `slack_webhook_url`, `created_at`, `updated_at`, `metadata` (JSON string, default `{}`).
 
 `allowed_identity_types` is loaded and not checked against the request's `identity_type` in `create_credentials`.
 
@@ -162,12 +154,6 @@ Customer trust is the role in `examples/customer-onboarding.yaml`: principal `ar
 ### Approvals
 
 `approval_id` is `token_urlsafe(32)`. Status moves `pending` → `approved` or `denied`. `check_approval` hashes the policy summary and compares it to `request_hash`. Expiry is 300 seconds. Slack delivery is a webhook POST (`src/approvals/approval_manager.py`) with tenant name, a truncated session id, action count, resource count, approval id, and request hash. Failures are swallowed. There are no Slack interactive buttons in that payload.
-
-### Quotas
-
-`QuotaManager` stores one row per tenant, period `YYYY-MM`. A new month resets the counter. The first call in a period stores `call_count: 1` and `limit: tenant.free_tier_limit`. Further calls increment until `call_count >= limit`.
-
-The website's marketed monthly operation caps (`max_operations_per_month` on the landing page and in the Stripe webhook handler) are not what `QuotaManager` reads.
 
 ## Audit chain
 
@@ -204,25 +190,20 @@ API routes under `website/src/pages/api/`:
 
 | Route | Methods | Behavior in the committed handler |
 | --- | --- | --- |
-| `/api/auth/signup` | POST | `name`, `email`, `password`. Calls `checkRateLimit` (5 per 15 minutes per IP). Creates a customer at tier `free`, sets a `session_id` cookie, returns `csrf_token` |
+| `/api/auth/signup` | POST | `name`, `email`, `password`. Calls `checkRateLimit` (5 per 15 minutes per IP). Creates a customer, sets a `session_id` cookie, returns `csrf_token` |
 | `/api/auth/login` | POST | Email and password. Session cookie and `csrf_token` |
 | `/api/auth/logout` | | Clears the session |
 | `/api/auth/me` | | Current customer |
 | `/api/auth/request-reset` | | Password reset request. No page in `website/src/pages/` calls it |
 | `/api/auth/reset-password` | | Reset. No matching page |
-| `/api/dashboard/tenant` | GET, PUT | GET returns the tenant. PUT accepts `aws_account_id`, `role_arn`, `identity_issuers` and, if none exists, creates a tenant with `max_agents: 3` and `max_operations_per_month: 10000` |
+| `/api/dashboard/tenant` | GET, PUT | GET returns the tenant. PUT accepts `aws_account_id`, `role_arn`, `identity_issuers` and, if none exists, creates a tenant |
 | `/api/dashboard/api-keys` | GET, POST, DELETE | POST body `{name}` returns `api_key` once. DELETE body `{api_key_id}` revokes |
-| `/api/billing/checkout` | POST | Auth required. `tier` must be `"team"`. Returns `{url}` from Stripe Checkout. Success and cancel URLs use `NEXT_PUBLIC_BASE_URL` or `http://localhost:3000` |
-| `/api/billing/portal` | POST | Requires `customer.stripe_customer_id`. Returns `{url}` |
-| `/api/webhooks/stripe` | POST | Raw body, `stripe-signature`. Idempotent via webhook event id. Handles `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
 
-Those handlers import `website/src/lib/*` (`db`, `auth`, `stripe`, `middleware`, `sessions`, `rateLimit`, `apiKeys`, `webhookEvents`, `validateSecrets`). That directory is not in the git tree: the root `.gitignore` rule `lib/` ignores `website/src/lib/`. `WEBSITE_SUMMARY.md` shows a `TIERS` object with free (3 agents, 10000 operations), team (`$49`, 25 agents, 1000000 operations, `process.env.STRIPE_TEAM_PRICE_ID`), and enterprise (unlimited, no price id). `DEPLOY.md` names the price variable `STRIPE_PRICE_ID_TEAM` instead. The committed checkout code only references `NEXT_PUBLIC_BASE_URL` directly.
-
-The landing page (`website/src/pages/index.tsx`) also lists Enterprise features (SSO and SAML, dedicated support, custom SLA). No SAML implementation is in the committed source.
+Those handlers import `website/src/lib/*` (`db`, `auth`, `middleware`, `sessions`, `rateLimit`, `apiKeys`, `validateSecrets`). That directory is not in the git tree: the root `.gitignore` rule `lib/` ignores `website/src/lib/`.
 
 ## CLI and MCP
 
-`cli/assumebound` prints `json.dumps` of the parsed HTTP body. It does not pretty-print errors beyond `HTTP Error:` plus the response text. Commands: `assume-role`, `call`, `approve`, `deny`, `export`, `quota`. Global flag `--api-url` is required. Paths match the `/v1/...` routes above.
+`cli/assumebound` prints `json.dumps` of the parsed HTTP body. It does not pretty-print errors beyond `HTTP Error:` plus the response text. Commands: `assume-role`, `call`, `approve`, `deny`, `export`. Global flag `--api-url` is required. Paths match the `/v1/...` routes above.
 
 `mcp/server.py` exposes tools `grant_access` and `brokered_action` on stdio. The only environment variable it reads is `ASSUMEBOUND_API_URL` (default `http://localhost:8080`). It does not send an API key. Approval responses are the text:
 

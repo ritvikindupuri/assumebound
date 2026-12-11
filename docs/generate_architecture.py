@@ -25,7 +25,6 @@ SOURCES = {
     "k8s": RES / "k8s/k8s.png",
     "docker": RES / "onprem/container/docker.png",
     "vercel": RES / "programming/framework/vercel.png",
-    "stripe": RES / "saas/payment/stripe.png",
     "slack": RES / "saas/chat/slack.png",
     "lambda": RES / "aws/compute/lambda.png",
     "dynamodb": RES / "aws/database/dynamodb.png",
@@ -108,14 +107,11 @@ def box(cid, title, color, fill, line, body):
 def main():
     icons = prepare_icons()
     v, o, b = "#6d28d9", "#c2410c", "#1d4ed8"
-    billing = "\n".join([
+    website = "\n".join([
         icon("user", "User", "Account owner", "#7c3aed", icons, "user"),
-        icon("website", "Website", "Vercel", "#7c3aed", icons, "vercel"),
-        icon("stripe", "Stripe", "Checkout", "#7c3aed", icons, "stripe"),
+        icon("site", "Website", "Vercel", "#7c3aed", icons, "vercel"),
         lab("l1", "1 · Sign up", v),
         lab("l2", "2 · API key", v),
-        lab("l4", "4 · Checkout", v),
-        lab("l5", "5 · Plan webhook", v),
         ""
     ])
     data = "\n".join([
@@ -123,34 +119,34 @@ def main():
         icon("checkpoint", "Checkpoint", "Lambda", "#2563eb", icons, "lambda"),
         icon("kms", "KMS", "Signs the checkpoint", "#2563eb", icons, "kms"),
         icon("s3", "S3", "Checkpoint and export", "#2563eb", icons, "s3"),
-        lab("l10", "10 · Audit stream", b),
-        lab("l11", "11 · KMS sign", b),
-        lab("l12", "12 · Store checkpoint", b),
+        lab("l8", "8 · Audit stream", b),
+        lab("l9", "9 · KMS sign", b),
+        lab("l10", "10 · Store checkpoint", b),
         ""
     ])
     api = "\n".join([
         icon("callers", "Callers", "Agent, CLI, MCP", "#ea580c", icons, "agent", "cli", "mcp", "github", "k8s", "docker"),
         icon("api", "API", "Lambda", "#ea580c", icons, "lambda"),
         icon("slack", "Slack", "Approval notice", "#ea580c", icons, "slack"),
-        lab("l6", "6 · Identity token", o),
-        lab("l9", "9 · Approve or deny", o),
-        lab("l16", "16 · Mint creds", o),
-        lab("l8", "8 · Ask approval", o),
+        lab("l4", "4 · Identity token", o),
+        lab("l7", "7 · Approve or deny", o),
+        lab("l14", "14 · Mint creds", o),
+        lab("l6", "6 · Ask approval", o),
         ""
     ])
     customer = "\n".join([
         icon("sts", "STS", "AssumeRole", "#ea580c", icons, "sts"),
         icon("role", "IAM role", "External ID", "#ea580c", icons, "iam"),
         icon("services", "Customer APIs", "Scoped session", "#ea580c", icons, "apis"),
-        lab("l14", "14 · Session policy", o),
+        lab("l12", "12 · Session policy", o),
         ""
     ])
     # Cross-cluster labels live outside the clusters, in the gutter.
     gutters = "\n".join([
         lab("l3", "3 · Save tenant", v),
-        lab("l7", "7 · Tenant data", "#334155"),
-        lab("l13", "13 · AssumeRole", o),
-        lab("l15", "15 · Brokered call", o),
+        lab("l5", "5 · Tenant data", "#334155"),
+        lab("l11", "11 · AssumeRole", o),
+        lab("l13", "13 · Brokered call", o),
     ])
     dot = f"""digraph AssumeBound {{
   rankdir=LR;
@@ -167,28 +163,26 @@ def main():
   fontcolor="#0f172a";
   node [shape=plain, fontname="DejaVu Sans"];
 
-{box("billing", "Website & billing", v, "#f5f3ff", "#c4b5fd", billing)}
+{box("site", "Website", v, "#f5f3ff", "#c4b5fd", website)}
 {box("data", "Data plane", b, "#eff6ff", "#93c5fd", data)}
 {box("api", "AssumeBound API", o, "#fff7ed", "#fdba74", api)}
 {box("customer", "Customer AWS account", o, "#fff7ed", "#fdba74", customer)}
 {gutters}
 
-{hop("user", "l1", "website", v)}
-{hop("website", "l2", "user", v)}
-{hop("website", "l3", "ddb", v)}
-{hop("website", "l4", "stripe", v)}
-{hop("stripe", "l5", "website", v)}
-{hop("callers", "l6", "api", o)}
-{hop("api", "l7", "ddb", "#334155")}
-{hop("api", "l8", "slack", o)}
-{hop("callers", "l9", "api", o)}
-{hop("ddb", "l10", "checkpoint", b)}
-{hop("checkpoint", "l11", "kms", b)}
-{hop("checkpoint", "l12", "s3", b)}
-{hop("api", "l13", "sts", o)}
-{hop("sts", "l14", "role", o)}
-{hop("api", "l15", "services", o)}
-{hop("api", "l16", "callers", o)}
+{hop("user", "l1", "site", v)}
+{hop("site", "l2", "user", v)}
+{hop("site", "l3", "ddb", v)}
+{hop("callers", "l4", "api", o)}
+{hop("api", "l5", "ddb", "#334155")}
+{hop("api", "l6", "slack", o)}
+{hop("callers", "l7", "api", o)}
+{hop("ddb", "l8", "checkpoint", b)}
+{hop("checkpoint", "l9", "kms", b)}
+{hop("checkpoint", "l10", "s3", b)}
+{hop("api", "l11", "sts", o)}
+{hop("sts", "l12", "role", o)}
+{hop("api", "l13", "services", o)}
+{hop("api", "l14", "callers", o)}
 }}
 """
     path = Path("/tmp/assumebound-architecture.dot")

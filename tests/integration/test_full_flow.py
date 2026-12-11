@@ -9,7 +9,6 @@ from src.models import (
 )
 from src.broker import CredentialBroker
 from src.audit import AuditLogger
-from src.quota import QuotaManager
 from src.approvals import ApprovalManager
 from src.utils.config import config
 
@@ -90,13 +89,6 @@ def dynamodb_tables(aws_credentials):
             BillingMode='PAY_PER_REQUEST'
         )
         
-        dynamodb.create_table(
-            TableName='assumebound-quotas',
-            KeySchema=[{'AttributeName': 'tenant_id', 'KeyType': 'HASH'}],
-            AttributeDefinitions=[{'AttributeName': 'tenant_id', 'AttributeType': 'S'}],
-            BillingMode='PAY_PER_REQUEST'
-        )
-        
         yield dynamodb
 
 
@@ -131,7 +123,6 @@ def test_tenant():
         allowed_identity_types=[IdentityType.GITHUB_ACTIONS],
         max_session_duration=3600,
         require_approval=False,
-        free_tier_limit=1000,
         created_at=datetime.utcnow(),
         updated_at=datetime.utcnow(),
     )
@@ -186,18 +177,6 @@ def test_audit_log_chain(dynamodb_tables, s3_bucket, kms_key):
     assert entry2.previous_hash == entry1.entry_hash
     
     assert logger.verify_chain('test-tenant')
-
-
-def test_quota_enforcement(dynamodb_tables, test_tenant):
-    """Test quota enforcement."""
-    manager = QuotaManager()
-    
-    for i in range(5):
-        usage = manager.check_and_increment(test_tenant)
-        assert usage.call_count == i + 1
-    
-    usage = manager.get_usage(test_tenant.tenant_id)
-    assert usage.call_count == 5
 
 
 def test_approval_flow(dynamodb_tables, test_tenant):

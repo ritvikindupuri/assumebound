@@ -13,7 +13,6 @@
     "next": "^14.0.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "stripe": "^14.0.0",
     "jsonwebtoken": "^9.0.2",
     "bcryptjs": "^2.4.3",
     "aws-sdk": "^2.1500.0",
